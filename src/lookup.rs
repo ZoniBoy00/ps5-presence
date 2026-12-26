@@ -66,7 +66,11 @@ pub trait Lookup: Send + 'static {
 /// Knows many more titles than the patch sites, but has no covers.
 const SERIAL_STATION: &str = "https://api.serialstation.com/v1/title-ids";
 
-/// Covers and links for games whose regional versions the patch sites miss.
+/// The PlayStation Store by title ID. A title is only found in its own region.
+const STORE: &str = "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer";
+const STORE_REGIONS: [&str; 3] = ["US/en", "GB/en", "JP/ja"];
+
+/// Covers and links for games none of the sources has in every region.
 const KNOWN_GAMES: [(&str, &str, &str); 1] = [(
     "Grand Theft Auto VI",
     "https://image.api.playstation.com/vulcan/ap/rnd/202606/1818/9f51f0ccdb65bd29c36a0907a738c2902a712f03e2fd6470.png?w=512",
@@ -91,6 +95,12 @@ struct Response {
 
 #[derive(Deserialize)]
 struct SerialStationTitle {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct StoreProduct {
+    id: String,
     name: String,
 }
 
@@ -129,9 +139,44 @@ impl OnlineLookup {
         if let Some(info) = response.and_then(|response| parse(id, site, response)) {
             return Ok(info);
         }
-        self.get::<SerialStationTitle>(&format!("{SERIAL_STATION}/{id}"))?
-            .and_then(|title| by_name(&title.name))
-            .ok_or(LookupError::NotFound)
+        let title = self.get::<SerialStationTitle>(&format!("{SERIAL_STATION}/{id}"));
+        if let Ok(Some(title)) = &title
+            && let Some(info) = known_game(&title.name)
+        {
+            return Ok(info);
+        }
+        let product = self.ask_store(id);
+        match (title, product) {
+            // The store's name may be that of an edition, or Japanese.
+            (Ok(Some(title)), Ok(Some(product))) => Ok(GameInfo {
+                name: title.name,
+                ..product
+            }),
+            (Ok(Some(title)), _) => Ok(GameInfo {
+                name: title.name,
+                ..GameInfo::default()
+            }),
+            (_, Ok(Some(product))) => Ok(product),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+            (Ok(None), Ok(None)) => Err(LookupError::NotFound),
+        }
+    }
+
+    fn ask_store(&self, id: &str) -> Result<Option<GameInfo>, LookupError> {
+        for region in STORE_REGIONS {
+            let url = format!("{STORE}/{region}/999/{id}_00");
+            if let Some(product) = self.get::<StoreProduct>(&url)? {
+                return Ok(Some(GameInfo {
+                    name: product.name,
+                    image: Some(format!("{url}/image?w=512&h=512")),
+                    url: Some(format!(
+                        "https://store.playstation.com/product/{}",
+                        product.id
+                    )),
+                }));
+            }
+        }
+        Ok(None)
     }
 
     fn remember(&mut self, id: &str, info: &GameInfo) {
@@ -155,13 +200,12 @@ pub fn agent() -> ureq::Agent {
         .into()
 }
 
-fn by_name(name: &str) -> Option<GameInfo> {
-    let name = name.trim();
-    let known = KNOWN_GAMES.iter().find(|(known, ..)| *known == name);
-    (!name.is_empty()).then(|| GameInfo {
-        name: name.to_owned(),
-        image: known.map(|(_, image, _)| (*image).to_owned()),
-        url: known.map(|(.., url)| (*url).to_owned()),
+fn known_game(name: &str) -> Option<GameInfo> {
+    let (name, image, url) = KNOWN_GAMES.into_iter().find(|(known, ..)| *known == name)?;
+    Some(GameInfo {
+        name: name.into(),
+        image: Some(image.into()),
+        url: Some(url.into()),
     })
 }
 
@@ -221,14 +265,6 @@ mod tests {
     }
 
     #[test]
-    fn names_without_a_known_cover_still_count() {
-        assert!(by_name("Grand Theft Auto VI").unwrap().image.is_some());
-        let other = by_name(" Some Game ").unwrap();
-        assert_eq!((other.name.as_str(), other.image), ("Some Game", None));
-        assert_eq!(by_name(" "), None);
-    }
-
-    #[test]
     #[ignore = "needs the network"]
     fn live_lookup() {
         let mut lookup = OnlineLookup::new(None);
@@ -246,6 +282,12 @@ mod tests {
             assert_eq!(info.name, "Grand Theft Auto VI", "{id}");
             assert!(info.image.is_some() && info.url.is_some(), "{id}");
         }
+        // Not on the patch site; the cover comes from the store.
+        let info = lookup.lookup("PPSA22886").unwrap();
+        assert_eq!(info.name, "Glyphs of Gitzan");
+        assert!(info.image.is_some());
+        // Named by SerialStation only.
+        assert_eq!(lookup.lookup("CUSA16845").unwrap().name, "Sunless Skies");
         assert_eq!(lookup.lookup("CUSA99999"), Err(LookupError::NotFound));
     }
 }

@@ -11,8 +11,9 @@ First release.
 - Console program for use without a window.
 - Support for the Discord RPC servers of etaHEN (PS5) and nexHEN (PS5 and PS4).
 - Names, covers and a View game button for PS4 and PS5 games.
-- SerialStation as a second source of names, for regional versions the patch
-  sites miss. All three known versions of Grand Theft Auto VI are recognised.
+- SerialStation and the PlayStation Store as further sources of names and covers,
+  for games and regional versions the patch sites miss. All three known versions
+  of Grand Theft Auto VI are recognised.
 - Your own name and cover for any title.
 
 ### Compared with ps5-rpc-client

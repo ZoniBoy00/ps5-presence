@@ -101,8 +101,8 @@ cargo run --example fake_ps5                  # a stand-in for the console, port
 running Discord refuses a made-up application ID.
 
 Names and covers come from [ORBISPatches](https://orbispatches.com) (PS4) and
-[PROSPEROPatches](https://prosperopatches.com) (PS5), and names they lack from
-[SerialStation](https://serialstation.com). Only the title ID is sent to them.
+[PROSPEROPatches](https://prosperopatches.com) (PS5). What they lack comes from
+[SerialStation](https://serialstation.com) and the PlayStation Store. Only the title ID is sent to them.
 The image for titles without a cover (`assets/fallback_ps5.webp`) comes from
 [ps5-rpc-client](https://github.com/jeroendev-one/ps5-rpc-client).
 
