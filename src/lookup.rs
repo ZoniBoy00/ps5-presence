@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{USER_AGENT, config::write_atomic};
 
@@ -63,7 +63,17 @@ pub trait Lookup: Send + 'static {
     fn lookup(&mut self, id: &str) -> Result<GameInfo, LookupError>;
 }
 
-/// Looks titles up online and remembers every hit on disk.
+/// Knows many more titles than the patch sites, but has no covers.
+const SERIAL_STATION: &str = "https://api.serialstation.com/v1/title-ids";
+
+/// Covers and links for games whose regional versions the patch sites miss.
+const KNOWN_GAMES: [(&str, &str, &str); 1] = [(
+    "Grand Theft Auto VI",
+    "https://image.api.playstation.com/vulcan/ap/rnd/202606/1818/9f51f0ccdb65bd29c36a0907a738c2902a712f03e2fd6470.png?w=512",
+    "https://store.playstation.com/concept/10000730",
+)];
+
+/// Looks titles up online and remembers every complete hit on disk.
 pub struct OnlineLookup {
     agent: ureq::Agent,
     cache_path: Option<PathBuf>,
@@ -77,6 +87,11 @@ struct Response {
     #[serde(default)]
     success: bool,
     metadata: Option<Metadata>,
+}
+
+#[derive(Deserialize)]
+struct SerialStationTitle {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -99,9 +114,31 @@ impl OnlineLookup {
         }
     }
 
+    /// `None` means the server does not know the title.
+    fn get<T: DeserializeOwned>(&self, url: &str) -> Result<Option<T>, LookupError> {
+        let temporary = |e: ureq::Error| LookupError::Temporary(e.to_string());
+        match self.agent.get(url).call() {
+            Ok(mut response) => response.body_mut().read_json().map(Some).map_err(temporary),
+            Err(ureq::Error::StatusCode(404)) => Ok(None),
+            Err(e) => Err(temporary(e)),
+        }
+    }
+
+    fn ask(&self, id: &str, site: &str) -> Result<GameInfo, LookupError> {
+        let response = self.get(&format!("{site}/api/lookup?titleid={id}"))?;
+        if let Some(info) = response.and_then(|response| parse(id, site, response)) {
+            return Ok(info);
+        }
+        self.get::<SerialStationTitle>(&format!("{SERIAL_STATION}/{id}"))?
+            .and_then(|title| by_name(&title.name))
+            .ok_or(LookupError::NotFound)
+    }
+
     fn remember(&mut self, id: &str, info: &GameInfo) {
         self.cache.insert(id.to_owned(), info.clone());
-        if let Some(path) = &self.cache_path
+        // Without a cover it is worth asking again next time.
+        if info.image.is_some()
+            && let Some(path) = &self.cache_path
             && let Ok(json) = serde_json::to_vec_pretty(&self.cache)
         {
             // Losing the cache only costs another request.
@@ -118,17 +155,20 @@ pub fn agent() -> ureq::Agent {
         .into()
 }
 
-fn parse(id: &str, site: &str, response: Response) -> Result<GameInfo, LookupError> {
-    let metadata = response
-        .metadata
-        .filter(|_| response.success)
-        .ok_or(LookupError::NotFound)?;
-    let name = metadata
-        .name
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty())
-        .ok_or(LookupError::NotFound)?;
-    Ok(GameInfo {
+fn by_name(name: &str) -> Option<GameInfo> {
+    let name = name.trim();
+    let known = KNOWN_GAMES.iter().find(|(known, ..)| *known == name);
+    (!name.is_empty()).then(|| GameInfo {
+        name: name.to_owned(),
+        image: known.map(|(_, image, _)| (*image).to_owned()),
+        url: known.map(|(.., url)| (*url).to_owned()),
+    })
+}
+
+fn parse(id: &str, site: &str, response: Response) -> Option<GameInfo> {
+    let metadata = response.metadata.filter(|_| response.success)?;
+    let name = metadata.name?.trim().to_owned();
+    (!name.is_empty()).then(|| GameInfo {
         name,
         image: metadata.icon.filter(|url| url.starts_with("https://")),
         url: Some(format!("{site}/{id}")),
@@ -141,17 +181,7 @@ impl Lookup for OnlineLookup {
             return Ok(info.clone());
         }
         let site = Platform::of(id).site().ok_or(LookupError::NotFound)?;
-        let temporary = |e: ureq::Error| LookupError::Temporary(e.to_string());
-        let response = self
-            .agent
-            .get(format!("{site}/api/lookup"))
-            .query("titleid", id)
-            .call()
-            .map_err(temporary)?
-            .body_mut()
-            .read_json::<Response>()
-            .map_err(temporary)?;
-        let info = parse(id, site, response)?;
+        let info = self.ask(id, site)?;
         self.remember(id, &info);
         Ok(info)
     }
@@ -161,7 +191,7 @@ impl Lookup for OnlineLookup {
 mod tests {
     use super::*;
 
-    fn parse_json(json: &str) -> Result<GameInfo, LookupError> {
+    fn parse_json(json: &str) -> Option<GameInfo> {
         parse(
             "PPSA01284",
             "https://prosperopatches.com",
@@ -185,9 +215,17 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_title_is_final() {
+    fn a_missing_title_has_no_info() {
         let json = r#"{"success":false,"code":2,"message":"Title could not be found"}"#;
-        assert_eq!(parse_json(json), Err(LookupError::NotFound));
+        assert_eq!(parse_json(json), None);
+    }
+
+    #[test]
+    fn names_without_a_known_cover_still_count() {
+        assert!(by_name("Grand Theft Auto VI").unwrap().image.is_some());
+        let other = by_name(" Some Game ").unwrap();
+        assert_eq!((other.name.as_str(), other.image), ("Some Game", None));
+        assert_eq!(by_name(" "), None);
     }
 
     #[test]
@@ -202,6 +240,12 @@ mod tests {
                 .name
                 .contains("DARK SOULS")
         );
+        // Every regional GTA VI, of which the patch site knows only one.
+        for id in ["PPSA01547", "PPSA29660", "PPSA38500"] {
+            let info = lookup.lookup(id).unwrap();
+            assert_eq!(info.name, "Grand Theft Auto VI", "{id}");
+            assert!(info.image.is_some() && info.url.is_some(), "{id}");
+        }
         assert_eq!(lookup.lookup("CUSA99999"), Err(LookupError::NotFound));
     }
 }

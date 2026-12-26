@@ -1,8 +1,19 @@
 # PS5 Presence
 
-Shows the game running on your jailbroken PS5 as Discord Rich Presence. A Rust
-rewrite of the idea behind
+Shows the game running on your jailbroken PS5 (or PS4 with nexHEN) as Discord
+Rich Presence. A Rust rewrite of the idea behind
 [ps5-rpc-client](https://github.com/jeroendev-one/ps5-rpc-client).
+
+![The app showing the current game](assets/screenshot.png)
+
+**[Download for Windows](https://github.com/ZoniBoy00/ps5-presence/releases/latest)**
+· [Changelog](CHANGELOG.md)
+
+- Names and covers for PS4 and PS5 games, with a link to the game
+- Stays in the tray and can start when you sign in
+- Reconnects by itself when the console, etaHEN, nexHEN or Discord restarts
+- Your own name and cover for any title, homebrew included
+- A console program for servers and scripts
 
 ## What you need
 
@@ -26,12 +37,18 @@ A fixed IP address for the PS5 saves you from changing it here later.
 
 ## Desktop app
 
-Run `ps5-presence`, fill in the PS5's address and the application ID, and save.
+1. Download `ps5-presence.exe` from the
+   [latest release](https://github.com/ZoniBoy00/ps5-presence/releases/latest) and
+   put it in a folder where it can stay. There is no installer.
+2. Run it. The file is not signed, so Windows may warn about an unknown
+   publisher: choose **More info > Run anyway**.
+3. Fill in the console's address and the application ID, and save.
+
 On Windows and macOS the app stays in the tray when you close the window; quit
 it from the tray menu. On Linux closing the window quits.
 
-Homebrew has no public database to ask, so it shows up as its title ID. **Change
-name or cover** gives any title a name and cover of your own.
+**Change name or cover** gives any title a name and cover of your own. Homebrew
+is in no database, so without that it shows up as its title ID.
 
 ## Without a window
 
@@ -60,11 +77,13 @@ ps5-presence-cli
 - **Discord is connected but nothing shows:** in Discord, turn on *Share my
   activity* under Activity Privacy.
 
-## Not yet tested
+- **A game shows up as its title ID or without a cover:** the databases don't
+  have it yet. Set them with **Change name or cover**.
 
-Developed on Windows against a simulated console. Not yet tried: a real PS5, a
-presence accepted by a real Discord client, starting at sign-in, and the Linux
-and macOS builds.
+## Status
+
+Used on Windows with a real PS5. The Linux version compiles but has not been run
+yet, and macOS is untested. Neither has a download; build them as below.
 
 ## Building
 
@@ -82,7 +101,10 @@ cargo run --example fake_ps5                  # a stand-in for the console, port
 running Discord refuses a made-up application ID.
 
 Names and covers come from [ORBISPatches](https://orbispatches.com) (PS4) and
-[PROSPEROPatches](https://prosperopatches.com) (PS5). Only the title ID is sent
-to them, once per title. The image for
-titles without a cover (`assets/fallback_ps5.webp`) comes from
+[PROSPEROPatches](https://prosperopatches.com) (PS5), and names they lack from
+[SerialStation](https://serialstation.com). Only the title ID is sent to them.
+The image for titles without a cover (`assets/fallback_ps5.webp`) comes from
 [ps5-rpc-client](https://github.com/jeroendev-one/ps5-rpc-client).
+
+Not affiliated with Sony, Discord or Rockstar Games. Game art and trademarks
+belong to their owners.
