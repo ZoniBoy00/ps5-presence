@@ -1,0 +1,52 @@
+[package]
+name = "ps5-presence"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Shows the game running on a jailbroken PS5 (etaHEN or nexHEN) as Discord Rich Presence"
+repository = "https://github.com/ZoniBoy00/ps5-presence"
+default-run = "ps5-presence"
+
+[lib]
+name = "ps5_presence"
+
+[[bin]]
+name = "ps5-presence"
+path = "src/bin/gui/main.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "ps5-presence-cli"
+path = "src/bin/cli.rs"
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:image", "dep:tray-icon", "dep:auto-launch"]
+
+[dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
+directories = "6"
+discord-rich-presence = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+ureq = { version = "3.6", features = ["json"] }
+
+# glow keeps the binary far smaller than wgpu; this window has no need for more.
+eframe = { version = "0.38", optional = true, default-features = false, features = [
+    "accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11",
+] }
+image = { version = "0.25", optional = true, default-features = false, features = ["jpeg", "png", "webp"] }
+auto-launch = { version = "0.6", optional = true }
+
+# On Linux the tray needs GTK, so there the app is a plain window instead.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.29", optional = true }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
