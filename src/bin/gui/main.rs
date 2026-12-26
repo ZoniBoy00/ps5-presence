@@ -18,7 +18,7 @@ use ps5_presence::{
     config::{self, Config, InstanceLock, valid_app_id},
     discord::{Ipc, PresenceError},
     engine::{DiscordStatus, Engine, Ps5Status, Snapshot, Timing},
-    lookup::{GameInfo, OnlineLookup},
+    lookup::{GameInfo, OnlineLookup, Platform, STORE_KIND},
 };
 
 use cover::Cover;
@@ -283,6 +283,7 @@ impl App {
                 let mut image = info.image.clone().unwrap_or_default();
                 field(ui, "Cover address", &mut image, "https://…");
                 info.image = Some(image.trim().to_owned()).filter(|url| !url.is_empty());
+                kind_picker(ui, id, &mut info.kind);
                 let valid = !info.name.trim().is_empty()
                     && info
                         .image
@@ -290,7 +291,7 @@ impl App {
                         .is_none_or(|url| url.starts_with("https://"));
                 let (mut save, mut reset, mut cancel) = (false, false, false);
                 ui.horizontal(|ui| {
-                    save = ui.add_enabled(valid, primary("Save name")).clicked();
+                    save = ui.add_enabled(valid, primary("Save")).clicked();
                     reset = self.config.games.contains_key(id)
                         && ui.button("Use the original").clicked();
                     cancel = ui.button("Cancel").clicked();
@@ -311,7 +312,7 @@ impl App {
                 }
             }
             _ => {
-                if ui.button("Change name or cover").clicked() {
+                if ui.button("Change details").clicked() {
                     let info = game.info.clone().unwrap_or_default();
                     self.rename = Some((id.clone(), info));
                 }
@@ -482,6 +483,26 @@ fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
             .desired_width(f32::INFINITY),
     )
     .labelled_by(label.id);
+}
+
+/// `None` leaves the kind to the title ID.
+fn kind_picker(ui: &mut egui::Ui, id: &str, kind: &mut Option<String>) {
+    let default = Platform::of(id).label();
+    ui.horizontal(|ui| {
+        let label = ui.label("Type");
+        egui::ComboBox::from_id_salt("kind")
+            .selected_text(kind.as_deref().unwrap_or(default))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(kind, None, default);
+                for option in [Platform::Homebrew.label(), STORE_KIND] {
+                    if option != default {
+                        ui.selectable_value(kind, Some(option.to_owned()), option);
+                    }
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
 }
 
 fn status(ui: &mut egui::Ui, name: &str, color: Color32, text: &str, hint: Option<&str>) {

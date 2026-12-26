@@ -15,8 +15,9 @@ First release.
   for games and regional versions the patch sites miss. All three known versions
   of Grand Theft Auto VI are recognised.
 - Homebrew stores and apps by name, from ProsperoStore's list of about 300 and a
-  few well-known ones it lacks.
-- Your own name and cover for any title.
+  few well-known ones it lacks. They show up as "Homebrew" or "Homebrew store"
+  instead of "PS5 game".
+- Your own name, cover and type for any title.
 
 ### Compared with ps5-rpc-client
 

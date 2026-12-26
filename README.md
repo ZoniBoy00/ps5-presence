@@ -13,7 +13,7 @@ Works with etaHEN and nexHEN.
 
 - Names and covers for PS4 and PS5 games, with a link to the game
 - Recognises homebrew stores and apps, such as BlackBox, Orbit Store and Itemzflow
-- Lets you set your own name and cover for any title
+- Lets you set your own name, cover and type for any title
 - Runs in the tray and can start when you sign in
 - Reconnects by itself when the console or Discord restarts
 - Includes a console program for servers and scripts
@@ -59,8 +59,8 @@ leaves PS5 Presence in the tray; quit it from the tray menu.
 | Connected, waiting for data | Wait 20 seconds. If it stays, close other clients: etaHEN serves only one at a time. |
 | Unknown application ID | Copy the application ID again from the developer portal. |
 | Discord is connected, but your profile shows nothing | Turn on **Share my activity** in Discord's Activity Privacy settings. |
-| A title ID instead of a name, or no cover | No database has it yet. Use **Change name or cover**. |
-| The wrong name for a homebrew app | It shares its ID with a real game. Use **Change name or cover**. |
+| A title ID instead of a name, or no cover | No database has it yet. Use **Change details**. |
+| The wrong name or type for a homebrew app | It shares its ID with a real game. Use **Change details**. |
 
 The HEN itself, its toolbox and payloads can't be shown, because the console only
 reports apps.

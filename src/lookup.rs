@@ -31,6 +31,8 @@ impl Platform {
     pub fn of(id: &str) -> Self {
         match id.get(..4) {
             Some("CUSA") => Self::Ps4,
+            // Real games are far from the 90000s, where most homebrew sits.
+            Some("PPSA") if id.as_bytes().get(4) == Some(&b'9') => Self::Homebrew,
             Some("PPSA") => Self::Ps5,
             Some("NPXS") => Self::System,
             _ => Self::Homebrew,
@@ -81,7 +83,7 @@ const KNOWN_HOMEBREW: [(&str, &str, &str); 6] = [
     ("NPXS39041", "Homebrew Store", STORE_KIND),
     ("PPSA01453", "BlackBox", STORE_KIND),
 ];
-const STORE_KIND: &str = "Homebrew store";
+pub const STORE_KIND: &str = "Homebrew store";
 
 /// The PlayStation Store by title ID. A title is only found in its own region.
 const STORE: &str = "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer";
@@ -324,6 +326,14 @@ mod tests {
                 Some("https://prosperopatches.com/PPSA01284")
             );
         }
+    }
+
+    #[test]
+    fn homebrew_is_not_called_a_game() {
+        assert_eq!(Platform::of("PPSA99123").label(), "Homebrew");
+        assert_eq!(Platform::of("ABCD00001").label(), "Homebrew");
+        assert_eq!(Platform::of("PPSA38500").label(), "PS5 game");
+        assert_eq!(Platform::of("CUSA98765").label(), "PS4 game");
     }
 
     #[test]
