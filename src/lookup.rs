@@ -14,6 +14,9 @@ pub struct GameInfo {
     pub image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Set for homebrew, whose title ID says nothing about what it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +69,20 @@ pub trait Lookup: Send + 'static {
 /// Knows many more titles than the patch sites, but has no covers.
 const SERIAL_STATION: &str = "https://api.serialstation.com/v1/title-ids";
 
+/// The homebrew that ProsperoStore lists, other stores included.
+const HOMEBREW: &str = "https://prosperostore.net/api/v1";
+
+/// Homebrew missing from that list, mostly for the PS4.
+const KNOWN_HOMEBREW: [(&str, &str, &str); 6] = [
+    ("APOL00004", "Apollo Save Tool", "Homebrew"),
+    ("FAKE00666", "JB Store", STORE_KIND),
+    ("ITEM00001", "Itemzflow", "Homebrew"),
+    ("LAPY20009", "PS4-Xplorer 2.0", "Homebrew"),
+    ("NPXS39041", "Homebrew Store", STORE_KIND),
+    ("PPSA01453", "BlackBox", STORE_KIND),
+];
+const STORE_KIND: &str = "Homebrew store";
+
 /// The PlayStation Store by title ID. A title is only found in its own region.
 const STORE: &str = "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer";
 const STORE_REGIONS: [&str; 3] = ["US/en", "GB/en", "JP/ja"];
@@ -91,6 +108,12 @@ struct Response {
     #[serde(default)]
     success: bool,
     metadata: Option<Metadata>,
+}
+
+#[derive(Deserialize)]
+struct HomebrewApp {
+    name: String,
+    category: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -134,10 +157,32 @@ impl OnlineLookup {
         }
     }
 
-    fn ask(&self, id: &str, site: &str) -> Result<GameInfo, LookupError> {
-        let response = self.get(&format!("{site}/api/lookup?titleid={id}"))?;
-        if let Some(info) = response.and_then(|response| parse(id, site, response)) {
+    fn ask(&self, id: &str) -> Result<GameInfo, LookupError> {
+        if let Some(info) = known_homebrew(id) {
             return Ok(info);
+        }
+        let platform = Platform::of(id);
+        if platform == Platform::System {
+            return Err(LookupError::NotFound);
+        }
+        if let Some(site) = platform.site() {
+            let response = self.get(&format!("{site}/api/lookup?titleid={id}"))?;
+            if let Some(info) = response.and_then(|response| parse(id, site, response)) {
+                return Ok(info);
+            }
+        }
+        // Homebrew borrows the IDs of real games. A game on the patch site is
+        // well known enough to win; one that only the sources below know is not.
+        if platform != Platform::Ps4 {
+            match self.get(&format!("{HOMEBREW}/apps/{id}.json")) {
+                Ok(Some(app)) => return Ok(homebrew(id, app)),
+                Err(error) if platform == Platform::Homebrew => return Err(error),
+                // Games have more sources, so they can do without this one.
+                Ok(None) | Err(_) => {}
+            }
+        }
+        if platform == Platform::Homebrew {
+            return Err(LookupError::NotFound);
         }
         let title = self.get::<SerialStationTitle>(&format!("{SERIAL_STATION}/{id}"));
         if let Ok(Some(title)) = &title
@@ -173,6 +218,7 @@ impl OnlineLookup {
                         "https://store.playstation.com/product/{}",
                         product.id
                     )),
+                    kind: None,
                 }));
             }
         }
@@ -200,12 +246,34 @@ pub fn agent() -> ureq::Agent {
         .into()
 }
 
+fn known_homebrew(id: &str) -> Option<GameInfo> {
+    let (_, name, kind) = KNOWN_HOMEBREW
+        .into_iter()
+        .find(|(known, ..)| *known == id)?;
+    Some(GameInfo {
+        name: name.into(),
+        kind: Some(kind.into()),
+        ..GameInfo::default()
+    })
+}
+
+fn homebrew(id: &str, app: HomebrewApp) -> GameInfo {
+    let is_store = app.category.as_deref() == Some("store");
+    GameInfo {
+        name: app.name,
+        image: Some(format!("{HOMEBREW}/icons/{id}-256.png")),
+        url: None,
+        kind: Some(if is_store { STORE_KIND } else { "Homebrew" }.into()),
+    }
+}
+
 fn known_game(name: &str) -> Option<GameInfo> {
     let (name, image, url) = KNOWN_GAMES.into_iter().find(|(known, ..)| *known == name)?;
     Some(GameInfo {
         name: name.into(),
         image: Some(image.into()),
         url: Some(url.into()),
+        kind: None,
     })
 }
 
@@ -216,6 +284,7 @@ fn parse(id: &str, site: &str, response: Response) -> Option<GameInfo> {
         name,
         image: metadata.icon.filter(|url| url.starts_with("https://")),
         url: Some(format!("{site}/{id}")),
+        kind: None,
     })
 }
 
@@ -224,8 +293,7 @@ impl Lookup for OnlineLookup {
         if let Some(info) = self.cache.get(id) {
             return Ok(info.clone());
         }
-        let site = Platform::of(id).site().ok_or(LookupError::NotFound)?;
-        let info = self.ask(id, site)?;
+        let info = self.ask(id)?;
         self.remember(id, &info);
         Ok(info)
     }
@@ -286,6 +354,13 @@ mod tests {
         let info = lookup.lookup("PPSA22886").unwrap();
         assert_eq!(info.name, "Glyphs of Gitzan");
         assert!(info.image.is_some());
+        // Officially the ID of an obscure game.
+        let info = lookup.lookup("PPSA11453").unwrap();
+        assert_eq!(info.name, "BlackBox");
+        assert_eq!(info.kind.as_deref(), Some(STORE_KIND));
+        // Homebrew uses this one too, but the game is far more likely.
+        assert!(lookup.lookup("PPSA27360").unwrap().name.contains("FC 26"));
+        assert_eq!(lookup.lookup("NPXS39041").unwrap().name, "Homebrew Store");
         // Named by SerialStation only.
         assert_eq!(lookup.lookup("CUSA16845").unwrap().name, "Sunless Skies");
         assert_eq!(lookup.lookup("CUSA99999"), Err(LookupError::NotFound));

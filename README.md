@@ -10,6 +10,8 @@ Rich Presence. A Rust rewrite of the idea behind
 · [Changelog](CHANGELOG.md)
 
 - Names and covers for PS4 and PS5 games, with a link to the game
+- Knows homebrew stores and apps too, such as BlackBox, Orbit Store,
+  ProsperoStore, RecompStore, Itemzflow and PS4-Xplorer
 - Stays in the tray and can start when you sign in
 - Reconnects by itself when the console, etaHEN, nexHEN or Discord restarts
 - Your own name and cover for any title, homebrew included
@@ -47,8 +49,12 @@ A fixed IP address for the PS5 saves you from changing it here later.
 On Windows and macOS the app stays in the tray when you close the window; quit
 it from the tray menu. On Linux closing the window quits.
 
-**Change name or cover** gives any title a name and cover of your own. Homebrew
-is in no database, so without that it shows up as its title ID.
+**Change name or cover** gives any title a name and cover of your own. Use it
+when no database knows a title, or when homebrew shares its ID with a real game
+and the wrong one shows up.
+
+Only what runs as an app on the console can be shown. The HEN itself, its toolbox
+and payloads are not, and count as the home screen or the game behind them.
 
 ## Without a window
 
@@ -102,7 +108,8 @@ running Discord refuses a made-up application ID.
 
 Names and covers come from [ORBISPatches](https://orbispatches.com) (PS4) and
 [PROSPEROPatches](https://prosperopatches.com) (PS5). What they lack comes from
-[SerialStation](https://serialstation.com) and the PlayStation Store. Only the title ID is sent to them.
+[SerialStation](https://serialstation.com) and the PlayStation Store, and
+homebrew from [ProsperoStore](https://prosperostore.net). Only the title ID is sent to them.
 The image for titles without a cover (`assets/fallback_ps5.webp`) comes from
 [ps5-rpc-client](https://github.com/jeroendev-one/ps5-rpc-client).
 

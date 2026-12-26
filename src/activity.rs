@@ -29,10 +29,13 @@ impl Game {
         }
     }
 
-    pub fn subtitle(&self) -> &'static str {
-        self.id
-            .as_deref()
-            .map_or("Not in a game", |id| Platform::of(id).label())
+    pub fn subtitle(&self) -> &str {
+        let kind = self.info.as_ref().and_then(|info| info.kind.as_deref());
+        match (kind, &self.id) {
+            (Some(kind), _) => kind,
+            (None, Some(id)) => Platform::of(id).label(),
+            (None, None) => "Not in a game",
+        }
     }
 
     pub fn image(&self) -> &str {
@@ -85,6 +88,7 @@ mod tests {
                 name: "Returnal".into(),
                 image: None,
                 url: url.map(Into::into),
+                kind: None,
             }),
         }
     }

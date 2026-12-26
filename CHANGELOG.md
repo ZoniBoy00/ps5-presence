@@ -14,6 +14,8 @@ First release.
 - SerialStation and the PlayStation Store as further sources of names and covers,
   for games and regional versions the patch sites miss. All three known versions
   of Grand Theft Auto VI are recognised.
+- Homebrew stores and apps by name, from ProsperoStore's list of about 300 and a
+  few well-known ones it lacks.
 - Your own name and cover for any title.
 
 ### Compared with ps5-rpc-client
@@ -23,5 +25,5 @@ First release.
   when the console is gone.
 - Brings the game back after Discord restarts.
 - Says so when Discord refuses the application ID.
-- No homebrew lookup from pkg-zone, whose API no longer finds it, and no Docker
-  image.
+- Homebrew comes from ProsperoStore, as pkg-zone's API no longer finds it.
+- No Docker image.
