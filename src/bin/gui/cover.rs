@@ -8,7 +8,10 @@ use std::{
 use eframe::egui::{self, Color32, Mesh, Rect, TextureHandle, pos2, vec2};
 use ps5_presence::{activity::FALLBACK_IMAGE, lookup};
 
-use crate::{ICON, theme};
+use crate::theme;
+
+/// The app's icon with an offline dot, shown while there is no game.
+const AWAY: &[u8] = include_bytes!("../../../assets/icon_away.png");
 
 struct Art<T> {
     cover: T,
@@ -22,7 +25,7 @@ pub struct Cover {
     ctx: egui::Context,
     url: String,
     art: Option<Art<TextureHandle>>,
-    icon: Option<TextureHandle>,
+    away: Option<TextureHandle>,
     sender: Sender<Loaded>,
     loaded: Receiver<Loaded>,
 }
@@ -30,15 +33,14 @@ pub struct Cover {
 impl Cover {
     pub fn new(ctx: &egui::Context) -> Self {
         let (sender, loaded) = mpsc::channel();
-        let icon = image::load_from_memory(ICON).ok().map(|icon| {
-            let icon = to_egui(&icon.thumbnail(192, 192));
-            ctx.load_texture("icon", icon, Default::default())
-        });
+        let away = image::load_from_memory(AWAY)
+            .ok()
+            .map(|away| ctx.load_texture("away", to_egui(&away), Default::default()));
         Self {
             ctx: ctx.clone(),
             url: String::new(),
             art: None,
-            icon,
+            away,
             sender,
             loaded,
         }
@@ -126,10 +128,10 @@ impl Cover {
                 .corner_radius(radius)
                 .tint(Color32::WHITE.gamma_multiply(self.opacity()))
                 .paint_at(ui, rect);
-        } else if let Some(icon) = self.icon.as_ref().filter(|_| self.url.is_empty()) {
-            egui::Image::new((icon.id(), size))
-                .tint(Color32::from_white_alpha(90))
-                .paint_at(ui, rect.shrink(size.x * 0.27));
+        } else if let Some(away) = self.away.as_ref().filter(|_| self.url.is_empty()) {
+            egui::Image::new((away.id(), size))
+                .corner_radius(radius)
+                .paint_at(ui, rect);
         }
     }
 }

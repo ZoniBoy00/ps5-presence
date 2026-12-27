@@ -29,7 +29,8 @@ use cover::Cover;
 use theme::{BAD, BUSY, GOOD, MUTED, TEXT, duration, field, heading, note, primary, switch};
 
 const NAME: &str = "PS5 Presence";
-const ICON: &[u8] = include_bytes!("../../../assets/icon.png");
+/// Drawn with less detail, for the title bar, the taskbar and the tray.
+const ICON: &[u8] = include_bytes!("../../../assets/icon_small.png");
 
 const MARGIN: i8 = 24;
 

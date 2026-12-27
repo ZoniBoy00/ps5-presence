@@ -1,13 +1,29 @@
-# PS5 Presence
+<p align="center">
+  <img src="assets/banner.svg" alt="PS5 Presence: Discord Rich Presence for PS5 and PS4" width="100%">
+</p>
 
-[![build](https://github.com/ZoniBoy00/ps5-presence/actions/workflows/build.yml/badge.svg)](https://github.com/ZoniBoy00/ps5-presence/actions/workflows/build.yml)
+<p align="center">
+  <a href="https://github.com/ZoniBoy00/ps5-presence/releases/latest"><img src="https://img.shields.io/github/v/release/ZoniBoy00/ps5-presence?style=for-the-badge&labelColor=0d1533&color=3f8cff" alt="Latest release"></a>
+  <a href="https://github.com/ZoniBoy00/ps5-presence/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/ZoniBoy00/ps5-presence/build.yml?branch=main&style=for-the-badge&labelColor=0d1533" alt="Build status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8f7bff?style=for-the-badge&labelColor=0d1533" alt="MIT license"></a>
+</p>
 
-Shows what is running on your jailbroken PS5 or PS4 as Discord Rich Presence.
-Works with etaHEN and nexHEN.
+<p align="center">
+  <strong>Shows what is running on your jailbroken PS5 or PS4 as Discord Rich Presence.</strong><br>
+  Works with etaHEN and nexHEN.
+</p>
 
-![The app showing the current game](assets/screenshot.png)
+<p align="center">
+  <a href="https://github.com/ZoniBoy00/ps5-presence/releases/latest"><strong>Download for Windows</strong></a> &nbsp; / &nbsp;
+  <a href="#setup">Setup</a> &nbsp; / &nbsp;
+  <a href="#troubleshooting">Troubleshooting</a> &nbsp; / &nbsp;
+  <a href="#building">Building</a> &nbsp; / &nbsp;
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-**[Download for Windows](https://github.com/ZoniBoy00/ps5-presence/releases/latest)** · [Changelog](CHANGELOG.md)
+<p align="center">
+  <img src="assets/screenshot.png" alt="The app showing the current game, its cover and the connection to Discord" width="440">
+</p>
 
 ## Features
 

@@ -13,6 +13,7 @@
 
 - New look: the cover colours the whole window, and one line shows whether
   anything is reaching Discord.
+- New icon. With an offline dot, it also stands in for the game while the PS5 is off.
 - Sharing is turned on and off with a switch.
 
 ### Fixed
