@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZoniBoy00/ps5-presence/releases/latest"><strong>Download for Windows</strong></a> &nbsp; / &nbsp;
+  <a href="https://github.com/ZoniBoy00/ps5-presence/releases/latest"><strong>Download</strong></a> &nbsp; / &nbsp;
   <a href="#setup">Setup</a> &nbsp; / &nbsp;
   <a href="#troubleshooting">Troubleshooting</a> &nbsp; / &nbsp;
   <a href="#building">Building</a> &nbsp; / &nbsp;
@@ -58,15 +58,25 @@ its application ID. Friends see the application's name, so call it something lik
 
 ### 3. App
 
-1. Download `ps5-presence.exe` from the
-   [latest release](https://github.com/ZoniBoy00/ps5-presence/releases/latest) and
-   put it in a folder where it can stay. There is no installer.
-2. Run it. The file is not signed, so Windows may warn about an unknown
-   publisher: choose **More info > Run anyway**.
-3. Enter the console's IP address and the application ID, and save.
+Download the file for your system from the
+[latest release](https://github.com/ZoniBoy00/ps5-presence/releases/latest):
+
+- **Windows:** put `ps5-presence.exe` in a folder where it can stay, and run it.
+  The file is not signed, so Windows may warn about an unknown publisher: choose
+  **More info > Run anyway**.
+- **macOS 11 or newer:** unpack `ps5-presence-…-macos-universal.zip` and move
+  **PS5 Presence** to Applications. It is not notarised by Apple, so the first
+  start is blocked: open **System Settings > Privacy & Security** and choose
+  **Open Anyway**. Allow access to the local network when macOS asks.
+- **Linux (x86-64):** unpack `ps5-presence-…-linux-x86_64.tar.gz` and run
+  `./install.sh`. It installs for your user only, without root. It needs glibc
+  2.35 or newer, as in Ubuntu 22.04 and Debian 12.
+
+Open the app, enter the console's IP address and the application ID, and save.
 
 The Discord desktop app has to run on the same computer. Closing the window
-leaves PS5 Presence in the tray; quit it from the tray menu.
+leaves PS5 Presence in the tray; quit it from the tray menu. On Linux there is no
+tray, so closing the window quits.
 
 ## Troubleshooting
 
@@ -117,8 +127,9 @@ cargo test
 cargo run --example fake_ps5                  # a simulated console on port 8000
 ```
 
-The Linux and macOS versions build and pass the tests, but nobody has used them
-yet. On Linux there is no tray, so closing the window quits.
+Every Linux and macOS package is started once on GitHub against a simulated
+console, but they have been tried less than the Windows version. Please
+[report](https://github.com/ZoniBoy00/ps5-presence/issues) what doesn't work.
 
 ## Credits
 

@@ -6,6 +6,7 @@
 
 - A state of its own for a console that is off, in rest mode or without its RPC
   server. Discord shows nothing then, and sharing continues by itself.
+- Packages for Linux and macOS.
 - Settings for how soon the presence is cleared after the PS5 goes quiet
   (1 minute by default) and how long the home screen is shown (15 minutes).
 
