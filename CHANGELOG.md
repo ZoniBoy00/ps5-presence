@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 – 2026-12-27
+
+### Added
+
+- Recognises the Overdrive store, with its icon.
+
 ## 0.2.0 – 2026-12-27
 
 ### Added
