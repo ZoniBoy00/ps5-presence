@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PS5 Presence
+Comment=Show the game running on your PS5 on Discord
+Exec=ps5-presence
+Icon=ps5-presence
+Categories=Game;Network;
+Terminal=false

@@ -1,0 +1,105 @@
+# Packages for Linux and macOS, each started once against a simulated console.
+name: package
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["*-packages"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # An older system, so that the programs also run on older distributions.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev xvfb imagemagick \
+            libgl1-mesa-dri libgl1 libxkbcommon-x11-0 desktop-file-utils
+      - run: rustup update stable && rustup default stable
+      - run: cargo build --locked --release --bins --example fake_ps5
+      - name: Package
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          name=ps5-presence-$version-linux-x86_64
+          mkdir -p "out/$name"
+          cp target/release/ps5-presence target/release/ps5-presence-cli README.md CHANGELOG.md \
+            LICENSE packaging/ps5-presence.desktop packaging/install.sh "out/$name"
+          cp assets/icon.svg "out/$name/ps5-presence.svg"
+          chmod +x "out/$name/install.sh"
+          tar -C out -czf "out/$name.tar.gz" "$name"
+      - name: Install and start
+        run: |
+          mkdir test && tar -C test -xzf out/*.tar.gz
+          sh test/*/install.sh
+          desktop-file-validate ~/.local/share/applications/ps5-presence.desktop
+          target/release/examples/fake_ps5 8000 PPSA01284 > /dev/null &
+          printf 'ps5_host = "127.0.0.1"\ndiscord_app_id = "100000000000000001"\n' > test/config.toml
+          export PS5_PRESENCE_CONFIG=$PWD/test/cli.toml
+          timeout 8 ~/.local/bin/ps5-presence-cli --ps5 127.0.0.1 --app-id 100000000000000001 | tee test/cli.log || true
+          grep -q "is Returnal" test/cli.log
+          Xvfb :9 -screen 0 1000x760x24 & sleep 2
+          export DISPLAY=:9
+          ~/.local/bin/ps5-presence --config test/config.toml & app=$!
+          sleep 15
+          import -window root out/linux.png
+          kill -0 $app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: package-linux
+          path: |
+            out/*.tar.gz
+            out/*.png
+
+  macos:
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo build --locked --release --bins --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: cargo build --locked --example fake_ps5
+      - name: Package
+        run: |
+          version=$(cargo pkgid | sed 's/.*[#@]//')
+          name=ps5-presence-$version-macos-universal
+          app="out/$name/PS5 Presence.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          for program in ps5-presence ps5-presence-cli; do
+            lipo -create -output "out/$program" target/{aarch64,x86_64}-apple-darwin/release/$program
+          done
+          mv out/ps5-presence "$app/Contents/MacOS/"
+          mv out/ps5-presence-cli README.md CHANGELOG.md LICENSE "out/$name/"
+          cp packaging/icon.icns "$app/Contents/Resources/"
+          sed "s/@VERSION@/$version/" packaging/Info.plist > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "out/$name/ps5-presence-cli"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          lipo -info "$app/Contents/MacOS/ps5-presence"
+          ditto -c -k --keepParent "out/$name" "out/$name.zip"
+      - name: Unpack and start
+        run: |
+          mkdir test && ditto -x -k out/*.zip test
+          target/debug/examples/fake_ps5 8000 PPSA01284 > /dev/null &
+          printf 'ps5_host = "127.0.0.1"\ndiscord_app_id = "100000000000000001"\n' > test/config.toml
+          test/*/ps5-presence-cli --config test/cli.toml --ps5 127.0.0.1 --app-id 100000000000000001 > test/cli.log & cli=$!
+          sleep 8; kill $cli; cat test/cli.log
+          grep -q "is Returnal" test/cli.log
+          open -n test/*/*.app --args --config "$PWD/test/config.toml"
+          sleep 15
+          pgrep -f "MacOS/ps5-presence"
+          screencapture -x out/macos.png || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: package-macos
+          path: |
+            out/*.zip
+            out/*.png
