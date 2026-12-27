@@ -28,7 +28,32 @@ pub enum Event {
     /// The TCP connection is open, nothing has been received yet.
     Connected,
     Message(Message),
-    Disconnected(String),
+    Disconnected(Loss),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Loss {
+    /// The console is on, but nothing listens on the port.
+    Refused,
+    /// The address has no meaning on this network.
+    Unresolved(String),
+    /// Nothing answers at the address.
+    Unreachable(String),
+    /// An open connection ended or went silent.
+    Dropped(String),
+}
+
+impl std::fmt::Display for Loss {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Refused => {
+                f.write_str("The console answered, but its Discord RPC server is not running")
+            }
+            Self::Unresolved(text) | Self::Unreachable(text) | Self::Dropped(text) => {
+                f.write_str(text)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -129,26 +154,29 @@ pub fn run(targets: Receiver<Target>, timing: Timing, mut emit: impl FnMut(Event
     }
 }
 
-fn connect(host: &str, port: u16, timing: Timing) -> Result<TcpStream, String> {
+fn connect(host: &str, port: u16, timing: Timing) -> Result<TcpStream, Loss> {
     let addresses = (host, port)
         .to_socket_addrs()
-        .map_err(|_| format!("Can't resolve {host}"))?;
-    let mut last = format!("Can't resolve {host}");
+        .map_err(|_| Loss::Unresolved(format!("Can't find {host} on the network")))?;
+    let mut last = Loss::Unresolved(format!("Can't find {host} on the network"));
     for address in addresses {
         match TcpStream::connect_timeout(&address, timing.connect) {
             Ok(stream) => {
                 stream
                     .set_read_timeout(Some(timing.poll))
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| Loss::Dropped(e.to_string()))?;
                 return Ok(stream);
             }
             Err(e) => {
                 last = match e.kind() {
-                    ErrorKind::ConnectionRefused => {
-                        "The console answered, but its Discord RPC server is not running".into()
+                    ErrorKind::ConnectionRefused => Loss::Refused,
+                    // Windows and routers word the same silence differently.
+                    ErrorKind::TimedOut
+                    | ErrorKind::HostUnreachable
+                    | ErrorKind::NetworkUnreachable => {
+                        Loss::Unreachable(format!("No answer from {host}"))
                     }
-                    ErrorKind::TimedOut => format!("No answer from {host}"),
-                    _ => format!("Can't reach {host}: {e}"),
+                    _ => Loss::Unreachable(format!("Can't reach {host}: {e}")),
                 }
             }
         }
@@ -157,9 +185,13 @@ fn connect(host: &str, port: u16, timing: Timing) -> Result<TcpStream, String> {
 }
 
 enum End {
-    Lost(String),
+    Lost(Loss),
     Retarget(Target),
     Quit,
+}
+
+fn dropped(text: &str) -> End {
+    End::Lost(Loss::Dropped(text.into()))
 }
 
 fn read(
@@ -178,7 +210,7 @@ fn read(
             Err(TryRecvError::Empty) => {}
         }
         match stream.read(&mut chunk) {
-            Ok(0) => return End::Lost("The console closed the connection".into()),
+            Ok(0) => return dropped("The console closed the connection"),
             Ok(n) => {
                 last_data = Instant::now();
                 for message in lines.push(&chunk[..n]) {
@@ -193,13 +225,13 @@ fn read(
                 ) =>
             {
                 if last_data.elapsed() >= timing.silence {
-                    return End::Lost("The console went silent".into());
+                    return dropped("The console went silent");
                 }
             }
             Err(e) if e.kind() == ErrorKind::ConnectionReset => {
-                return End::Lost("The console closed the connection".into());
+                return dropped("The console closed the connection");
             }
-            Err(e) => return End::Lost(format!("Connection lost: {e}")),
+            Err(e) => return dropped(&format!("Connection lost: {e}")),
         }
     }
 }

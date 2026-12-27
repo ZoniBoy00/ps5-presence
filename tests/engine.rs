@@ -22,7 +22,8 @@ const MS: fn(u64) -> Duration = Duration::from_millis;
 fn timing() -> Timing {
     Timing {
         ps5: ps5::Timing {
-            connect: MS(1000),
+            // Windows takes two seconds to report a closed port.
+            connect: MS(4000),
             poll: MS(20),
             silence: MS(400),
             retry: MS(50),
@@ -31,7 +32,7 @@ fn timing() -> Timing {
             refresh: MS(100),
             retry: MS(50),
         },
-        grace: MS(1500),
+        unnamed: MS(600),
         lookup_retry: MS(100),
         tick: MS(20),
     }
@@ -123,6 +124,7 @@ fn rig() -> Rig {
         ps5_host: "127.0.0.1".into(),
         ps5_port: console.local_addr().unwrap().port(),
         discord_app_id: "123456789012345678".into(),
+        off_after: 2,
         ..Config::default()
     };
     let engine = Engine::start(
@@ -219,7 +221,74 @@ fn a_console_that_stays_away_clears_the_presence() {
     drop(ps5);
     drop(rig.console);
     eventually("cleared", || rig.discord.details().is_none());
-    assert!(matches!(rig.engine.snapshot().ps5, Ps5Status::Offline(_)));
+    // Nothing listens any more, but this computer itself does answer.
+    eventually("no server", || {
+        rig.engine.snapshot().ps5 == Ps5Status::NoServer
+    });
+}
+
+#[test]
+fn a_silent_console_clears_the_presence_and_can_come_back() {
+    let rig = rig();
+    let mut ps5 = rig.accept();
+    send(&mut ps5, "HOME00001\n");
+    eventually("game", || rig.discord.details().is_some());
+    let since = rig.discord.since();
+    // Accepts connections and says nothing, like a console in rest mode.
+    eventually("cleared", || rig.discord.details().is_none());
+    eventually("silent", || rig.engine.snapshot().ps5 == Ps5Status::Silent);
+    let lines = rig.engine.snapshot().log.len();
+    thread::sleep(MS(1000));
+    assert_eq!(rig.engine.snapshot().ps5, Ps5Status::Silent);
+    assert_eq!(rig.engine.snapshot().log.len(), lines, "repeats itself");
+
+    // Skips the connections that were given up.
+    rig.console.set_nonblocking(true).unwrap();
+    eventually("back", || {
+        while let Ok((mut stream, _)) = rig.console.accept() {
+            let _ = stream.write_all(b"HOME00001\n");
+            ps5 = stream;
+        }
+        rig.discord.details().as_deref() == Some("HOME00001")
+    });
+    assert_eq!(rig.engine.snapshot().ps5, Ps5Status::Online);
+    assert!(rig.discord.since() > since, "a new session, a new time");
+}
+
+#[test]
+fn a_long_stay_on_the_home_screen_is_not_shared() {
+    let rig = rig();
+    let mut config = rig.config.clone();
+    config.home_after = 1;
+    rig.engine.configure(config);
+    let mut ps5 = rig.accept();
+    send(&mut ps5, "No game running.\n");
+    eventually("home", || rig.discord.details().is_some());
+    for _ in 0..14 {
+        send(&mut ps5, "No game running.\n");
+        thread::sleep(MS(100));
+    }
+    assert!(rig.discord.details().is_none());
+    assert!(rig.engine.snapshot().home_expired);
+    assert_eq!(rig.engine.snapshot().ps5, Ps5Status::Online);
+    send(&mut ps5, "HOME00001\n");
+    eventually("game", || {
+        rig.discord.details().as_deref() == Some("HOME00001")
+    });
+}
+
+#[test]
+fn a_title_the_console_cannot_name_any_more_is_dropped() {
+    let rig = rig();
+    let mut ps5 = rig.accept();
+    send(&mut ps5, "HOME00001\n");
+    eventually("game", || rig.discord.details().is_some());
+    for _ in 0..9 {
+        send(&mut ps5, "Failed to get title ID.\n");
+        thread::sleep(MS(100));
+    }
+    assert!(rig.discord.details().is_none());
+    assert_eq!(rig.engine.snapshot().ps5, Ps5Status::Online);
 }
 
 #[test]

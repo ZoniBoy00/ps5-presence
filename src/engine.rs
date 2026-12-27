@@ -18,7 +18,7 @@ use crate::{
     config::{Config, valid_app_id},
     discord::{self, Desired, Presence, PresenceError},
     lookup::{GameInfo, Lookup, LookupError},
-    ps5::{self, Message},
+    ps5::{self, Loss, Message},
 };
 
 const LOG_LINES: usize = 200;
@@ -31,7 +31,14 @@ pub enum Ps5Status {
     /// Connected, but the console has not sent anything yet.
     Waiting,
     Online,
-    Offline(String),
+    /// Just lost, or never reached. Turns into `Off` or `Silent` in time.
+    Offline(Loss),
+    /// The console is on, but its RPC server is not.
+    NoServer,
+    /// Nothing has answered for a while.
+    Off,
+    /// The console accepts connections but has said nothing for a while.
+    Silent,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -55,6 +62,8 @@ pub struct Snapshot {
     pub ps5: Ps5Status,
     pub discord: DiscordStatus,
     pub game: Option<Game>,
+    /// The home screen has been up for so long that it is no longer shared.
+    pub home_expired: bool,
     pub log: VecDeque<LogLine>,
 }
 
@@ -62,9 +71,8 @@ pub struct Snapshot {
 pub struct Timing {
     pub ps5: ps5::Timing,
     pub discord: discord::Timing,
-    /// How long a game stays up after the last sign of life. A console coming
-    /// back within this time keeps its elapsed time.
-    pub grace: Duration,
+    /// How long a game stays up while the console can't name the title.
+    pub unnamed: Duration,
     pub lookup_retry: Duration,
     pub tick: Duration,
 }
@@ -74,7 +82,7 @@ impl Default for Timing {
         Self {
             ps5: ps5::Timing::default(),
             discord: discord::Timing::default(),
-            grace: Duration::from_secs(60),
+            unnamed: Duration::from_secs(5 * 60),
             lookup_retry: Duration::from_secs(30),
             tick: Duration::from_secs(1),
         }
@@ -139,6 +147,8 @@ impl Engine {
             timing,
             state: Snapshot::default(),
             last_message: Instant::now(),
+            last_named: Instant::now(),
+            changed: Instant::now(),
             retry: None,
             retry_delay: timing.lookup_retry,
             target: None,
@@ -177,6 +187,10 @@ struct Core {
     timing: Timing,
     state: Snapshot,
     last_message: Instant,
+    /// The last message that said what is running.
+    last_named: Instant,
+    /// When the current game or the home screen came up.
+    changed: Instant,
     /// When to look the current title up again after a temporary failure.
     retry: Option<Instant>,
     retry_delay: Duration,
@@ -209,9 +223,13 @@ impl Core {
     fn publish(&mut self) {
         let app_id = (self.config.share && valid_app_id(&self.config.discord_app_id))
             .then(|| self.config.discord_app_id.trim().to_owned());
+        let home = self.state.game.as_ref().is_some_and(|g| g.id.is_none());
+        let limit = Duration::from_secs(self.config.home_after);
+        self.state.home_expired = home && !limit.is_zero() && self.changed.elapsed() >= limit;
+        let shown = self.state.game.as_ref();
         let desired = Desired {
             app_id,
-            activity: activity::build(self.state.game.as_ref(), &self.config),
+            activity: activity::build(shown.filter(|_| !self.state.home_expired), &self.config),
         };
         // The worker may be busy connecting, so don't wait for it to confirm.
         let known_app = self.sent.as_ref().and_then(|sent| sent.app_id.as_ref());
@@ -255,6 +273,7 @@ impl Core {
         self.config = config;
         if target != self.target {
             self.state.game = None;
+            self.last_message = Instant::now();
             self.state.ps5 = if target.is_some() {
                 Ps5Status::Connecting
             } else {
@@ -273,24 +292,34 @@ impl Core {
             return;
         }
         match event {
-            // Keeps the last error readable between attempts.
+            // Keeps the last state readable between attempts.
             ps5::Event::Connecting => {
-                if !matches!(self.state.ps5, Ps5Status::Offline(_)) {
+                if self.state.ps5 == Ps5Status::Online {
                     self.state.ps5 = Ps5Status::Connecting;
                 }
             }
+            // A console in rest mode may accept connections all night.
+            ps5::Event::Connected if self.state.ps5 == Ps5Status::Silent => {}
             ps5::Event::Connected => {
                 self.state.ps5 = Ps5Status::Waiting;
                 self.log("Connected to the PS5");
             }
-            ps5::Event::Disconnected(error) => {
-                let status = Ps5Status::Offline(error.clone());
+            ps5::Event::Disconnected(loss) => {
+                let status = match loss {
+                    Loss::Refused => Ps5Status::NoServer,
+                    Loss::Unreachable(_) if self.is_away() => Ps5Status::Off,
+                    Loss::Dropped(_) if self.is_away() => Ps5Status::Silent,
+                    _ => Ps5Status::Offline(loss.clone()),
+                };
                 if self.state.ps5 != status {
-                    self.log(error);
+                    self.log(loss.to_string());
                     self.state.ps5 = status;
                 }
             }
             ps5::Event::Message(message) => {
+                if self.state.ps5 == Ps5Status::Silent {
+                    self.log("The PS5 is back");
+                }
                 self.state.ps5 = Ps5Status::Online;
                 self.last_message = Instant::now();
                 match message {
@@ -302,7 +331,12 @@ impl Core {
         }
     }
 
+    fn is_away(&self) -> bool {
+        self.last_message.elapsed() >= Duration::from_secs(self.config.off_after)
+    }
+
     fn play(&mut self, id: Option<String>) {
+        self.last_named = Instant::now();
         if self.state.game.as_ref().is_some_and(|game| game.id == id) {
             return;
         }
@@ -310,6 +344,7 @@ impl Core {
             Some(id) => format!("Now running {id}"),
             None => "No game running".into(),
         });
+        self.changed = Instant::now();
         self.state.game = Some(Game {
             id,
             since: SystemTime::now()
@@ -381,9 +416,25 @@ impl Core {
                 let _ = self.questions.send(id);
             }
         }
-        if self.state.game.is_some() && self.last_message.elapsed() > self.timing.grace {
+        let away = self.is_away();
+        if away {
+            match &self.state.ps5 {
+                Ps5Status::Offline(Loss::Unreachable(_)) => self.state.ps5 = Ps5Status::Off,
+                Ps5Status::Offline(Loss::Dropped(_)) | Ps5Status::Online => {
+                    self.state.ps5 = Ps5Status::Silent;
+                }
+                _ => {}
+            }
+        }
+        if self.state.game.is_none() {
+            return;
+        }
+        if away {
             self.state.game = None;
-            self.log("The PS5 is gone, presence cleared");
+            self.log("The PS5 stopped answering, so nothing is shown on Discord");
+        } else if self.last_named.elapsed() >= self.timing.unnamed {
+            self.state.game = None;
+            self.log("The PS5 can't tell what is running, so nothing is shown on Discord");
         }
     }
 }

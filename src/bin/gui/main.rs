@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cover;
+mod theme;
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "no_tray.rs")]
 mod tray;
 
@@ -12,7 +13,10 @@ use std::{
 };
 
 use clap::Parser;
-use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, ViewportCommand, vec2};
+use eframe::egui::{
+    self, Align, Align2, Color32, Layout, Margin, RichText, Role, Sense, Shape, Stroke,
+    ViewportCommand, WidgetInfo, pos2, vec2,
+};
 use ps5_presence::{
     activity::Game,
     config::{self, Config, InstanceLock, valid_app_id},
@@ -22,19 +26,12 @@ use ps5_presence::{
 };
 
 use cover::Cover;
+use theme::{BAD, BUSY, GOOD, MUTED, TEXT, duration, field, heading, note, primary, switch};
 
 const NAME: &str = "PS5 Presence";
 const ICON: &[u8] = include_bytes!("../../../assets/icon.png");
 
-const BACKGROUND: Color32 = Color32::from_rgb(17, 19, 26);
-const SURFACE: Color32 = Color32::from_rgb(28, 31, 41);
-const FIELD: Color32 = Color32::from_rgb(11, 12, 17);
-const TEXT: Color32 = Color32::from_rgb(232, 235, 242);
-const MUTED: Color32 = Color32::from_rgb(156, 163, 180);
-const ACCENT: Color32 = Color32::from_rgb(46, 111, 242);
-const GOOD: Color32 = Color32::from_rgb(74, 201, 126);
-const BUSY: Color32 = Color32::from_rgb(240, 180, 72);
-const BAD: Color32 = Color32::from_rgb(244, 104, 104);
+const MARGIN: i8 = 24;
 
 /// Show the game running on your PS5 as Discord Rich Presence.
 #[derive(Parser)]
@@ -60,8 +57,8 @@ fn main() -> eframe::Result {
     };
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([440.0, 560.0])
-        .with_min_inner_size([380.0, 420.0]);
+        .with_inner_size([440.0, 640.0])
+        .with_min_inner_size([380.0, 460.0]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(ICON) {
         viewport = viewport.with_icon(icon);
     }
@@ -78,46 +75,13 @@ fn main() -> eframe::Result {
         NAME,
         options,
         Box::new(move |cc| {
-            style(&cc.egui_ctx);
+            theme::apply(&cc.egui_ctx);
             Ok(match blocked {
                 Some(message) => Box::new(Blocked(message)),
                 None => Box::new(App::new(&cc.egui_ctx, path, args.minimized)),
             })
         }),
     )
-}
-
-fn style(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.all_styles_mut(|style| {
-        let visuals = &mut style.visuals;
-        visuals.panel_fill = BACKGROUND;
-        visuals.window_fill = SURFACE;
-        visuals.extreme_bg_color = FIELD;
-        visuals.override_text_color = Some(TEXT);
-        visuals.hyperlink_color = Color32::from_rgb(122, 168, 255);
-        visuals.selection.bg_fill = ACCENT;
-        visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-        for widget in [
-            &mut visuals.widgets.inactive,
-            &mut visuals.widgets.hovered,
-            &mut visuals.widgets.active,
-            &mut visuals.widgets.open,
-        ] {
-            widget.corner_radius = CornerRadius::same(6);
-        }
-        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(44, 48, 62);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(44, 48, 62);
-        style.spacing.item_spacing = vec2(8.0, 8.0);
-        style.spacing.button_padding = vec2(12.0, 6.0);
-        style.spacing.interact_size.y = 28.0;
-        for font in style.text_styles.values_mut() {
-            font.size *= 1.1;
-        }
-        if let Some(small) = style.text_styles.get_mut(&egui::TextStyle::Small) {
-            small.size = 12.0;
-        }
-    });
 }
 
 /// Shown instead of the app when it can't run.
@@ -159,7 +123,8 @@ struct App {
     config: Config,
     /// Edited in the settings tab until saved.
     draft: Config,
-    message: Option<Result<String, String>>,
+    /// What went wrong last.
+    message: Option<String>,
     tab: Tab,
     autostart: Option<auto_launch::AutoLaunch>,
     autostart_on: bool,
@@ -175,7 +140,7 @@ impl App {
     fn new(ctx: &egui::Context, path: PathBuf, minimized: bool) -> Self {
         let (config, message) = match Config::load(&path) {
             Ok(config) => (config, None),
-            Err(error) => (Config::default(), Some(Err(error))),
+            Err(error) => (Config::default(), Some(error)),
         };
         let repaint = ctx.clone();
         let engine = Engine::start(
@@ -210,80 +175,107 @@ impl App {
     }
 
     fn apply(&mut self, config: Config) {
-        self.message = Some(match config.save(&self.path) {
-            Ok(()) => Ok("Saved".into()),
-            Err(error) => Err(error),
-        });
+        self.message = config.save(&self.path).err();
         self.engine.configure(config.clone());
         self.config = config;
     }
 
-    fn now(&mut self, ui: &mut egui::Ui, state: &Snapshot) {
-        card(ui, |ui| {
-            let (color, text, hint) = ps5_status(&state.ps5);
-            status(ui, "PS5", color, &text, hint);
-            ui.add_space(2.0);
-            let (color, text, hint) = discord_status(&state.discord);
-            status(ui, "Discord", color, &text, hint);
-        });
-
-        card(ui, |ui| match &state.game {
-            Some(game) => self.game(ui, game),
-            None => {
-                ui.label(RichText::new("Nothing to show yet").strong().size(17.0));
-                ui.label(
-                    RichText::new(if self.config.is_complete() {
-                        "The current game appears here once the PS5 answers."
-                    } else {
-                        "Add your PS5's address and a Discord application ID in Settings."
-                    })
-                    .color(MUTED),
-                );
-            }
-        });
-
-        ui.horizontal(|ui| {
-            let label = if self.config.share {
-                "Pause sharing"
-            } else {
-                "Resume sharing"
-            };
-            if ui.button(label).clicked() {
-                let mut config = self.config.clone();
-                config.share = !config.share;
-                self.draft.share = config.share;
-                self.apply(config);
-                self.message = self.message.take().filter(Result::is_err);
-            }
-            let hidden = state.game.as_ref().is_some_and(|game| game.id.is_none());
-            if hidden && self.config.share && !self.config.show_idle {
-                ui.label(RichText::new("The home screen is not shared").color(MUTED));
-            }
-        });
+    fn is_editing(&self, state: &Snapshot) -> bool {
+        let id = state.game.as_ref().and_then(|game| game.id.as_ref());
+        id.is_some() && id == self.rename.as_ref().map(|(id, _)| id)
     }
 
-    fn game(&mut self, ui: &mut egui::Ui, game: &Game) {
-        ui.horizontal_top(|ui| {
-            self.cover.show(ui, game.image());
-            ui.vertical(|ui| {
-                ui.add(egui::Label::new(RichText::new(game.title()).strong().size(18.0)).wrap());
-                ui.label(RichText::new(game.subtitle()).color(MUTED));
-                ui.label(RichText::new(elapsed(game.since)).color(GOOD));
-                if let Some(url) = game.info.as_ref().and_then(|info| info.url.as_ref()) {
-                    ui.hyperlink_to("View game", url);
-                }
-            });
+    fn now(&mut self, ui: &mut egui::Ui, state: &Snapshot) {
+        let size = if self.is_editing(state) {
+            96.0
+        } else {
+            (ui.available_height() - 190.0).clamp(96.0, 224.0)
+        };
+        if let Some(game) = &state.game {
+            self.game(ui, game, state.home_expired, size);
+            return;
+        }
+        self.cover.show(ui, size);
+        ui.add_space(12.0);
+        let (title, text) = self.absence(state);
+        ui.add(egui::Label::new(heading(title, 26.0)).wrap());
+        ui.add(egui::Label::new(RichText::new(text).color(MUTED)).wrap());
+        if !self.config.is_complete() {
+            ui.add_space(4.0);
+            if ui.add(primary("Open settings")).clicked() {
+                self.tab = Tab::Settings;
+            }
+        }
+    }
+
+    /// Why there is no game, and what to do about it.
+    fn absence(&self, state: &Snapshot) -> (&'static str, String) {
+        if !self.config.is_complete() {
+            let text = "Add the console's address and a Discord application ID to begin.";
+            return ("Connect your PS5", text.into());
+        }
+        match &state.ps5 {
+            Ps5Status::Off => (
+                "The PS5 is off",
+                "Nothing is shown on Discord. Sharing continues by itself when the console is \
+                 back. If it is on now, check its address in Settings."
+                    .into(),
+            ),
+            Ps5Status::Silent => (
+                "The PS5 is quiet",
+                "Nothing is shown on Discord. The console may be in rest mode. If you are using \
+                 it, close other clients: etaHEN serves one at a time."
+                    .into(),
+            ),
+            Ps5Status::NoServer => (
+                "The RPC server is off",
+                "The PS5 is on. Load etaHEN or nexHEN and turn on its Discord RPC server.".into(),
+            ),
+            Ps5Status::Offline(loss) => ("Looking for the PS5", format!("{loss}. Trying again.")),
+            Ps5Status::Waiting => (
+                "Waiting for the PS5",
+                "Connected. The first message can take 20 seconds.".into(),
+            ),
+            Ps5Status::Online => (
+                "Nothing to show",
+                "The PS5 can't tell what is running right now.".into(),
+            ),
+            Ps5Status::Connecting | Ps5Status::NotConfigured => {
+                ("Looking for the PS5", "This takes a few seconds.".into())
+            }
+        }
+    }
+
+    fn game(&mut self, ui: &mut egui::Ui, game: &Game, expired: bool, size: f32) {
+        self.cover.show(ui, size);
+        ui.add_space(12.0);
+        ui.add(egui::Label::new(heading(game.title(), 26.0)).wrap());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.label(RichText::new(game.subtitle()).color(MUTED));
+            ui.label(elapsed(game.since));
         });
+        if game.id.is_none() && (expired || !self.config.show_idle) {
+            note(
+                ui,
+                if expired && self.config.show_idle {
+                    "Not shown on Discord any more, as nothing has been started for a while."
+                } else {
+                    "The home screen is not shown on Discord."
+                },
+            );
+        }
         let Some(id) = &game.id else { return };
 
+        ui.add_space(4.0);
         match &mut self.rename {
             Some((editing, info)) if editing == id => {
-                ui.separator();
                 field(ui, "Name", &mut info.name, "");
                 let mut image = info.image.clone().unwrap_or_default();
                 field(ui, "Cover address", &mut image, "https://…");
                 info.image = Some(image.trim().to_owned()).filter(|url| !url.is_empty());
                 kind_picker(ui, id, &mut info.kind);
+                ui.add_space(4.0);
                 let valid = !info.name.trim().is_empty()
                     && info
                         .image
@@ -312,84 +304,190 @@ impl App {
                 }
             }
             _ => {
-                if ui.button("Change details").clicked() {
-                    let info = game.info.clone().unwrap_or_default();
-                    self.rename = Some((id.clone(), info));
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Change details").clicked() {
+                        let info = game.info.clone().unwrap_or_default();
+                        self.rename = Some((id.clone(), info));
+                    }
+                    if let Some(url) = game.info.as_ref().and_then(|info| info.url.as_ref())
+                        && ui.button("View game").clicked()
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    }
+                });
             }
         }
     }
 
+    /// The way from the console to Discord, below every state of the game.
+    fn connection(&mut self, ui: &mut egui::Ui, state: &Snapshot) {
+        let (discord, discord_text, hint) = discord_status(&state.discord);
+        let flowing = state.ps5 == Ps5Status::Online
+            && matches!(state.discord, DiscordStatus::Connected(_))
+            && state
+                .game
+                .as_ref()
+                .is_some_and(|game| game.id.is_some() || self.config.show_idle)
+            && !state.home_expired;
+        link(
+            ui,
+            ("PS5", ps5_status(&state.ps5)),
+            ("Discord", (discord, &discord_text)),
+            flowing,
+        );
+        if let Some(hint) = hint {
+            note(ui, hint);
+        }
+        let mut share = self.config.share;
+        if switch(ui, &mut share, "Share on Discord").changed() {
+            let mut config = self.config.clone();
+            config.share = share;
+            self.draft.share = share;
+            self.apply(config);
+        }
+    }
+
     fn settings(&mut self, ui: &mut egui::Ui) {
-        card(ui, |ui| {
-            field(ui, "PS5 address", &mut self.draft.ps5_host, "192.168.1.50");
-            ui.label(
-                RichText::new("Turn on the Discord RPC server in etaHEN or nexHEN first.")
-                    .color(MUTED)
-                    .small(),
-            );
-            ui.horizontal(|ui| {
-                let label = ui.label("Port");
+        ui.label(heading("Connection", 17.0));
+        field(ui, "PS5 address", &mut self.draft.ps5_host, "192.168.1.50");
+        note(
+            ui,
+            "Turn on the Discord RPC server in etaHEN or nexHEN first.",
+        );
+        ui.add_space(8.0);
+        field(
+            ui,
+            "Discord application ID",
+            &mut self.draft.discord_app_id,
+            "17 to 20 digits",
+        );
+        let id = &self.draft.discord_app_id;
+        if !id.trim().is_empty() && !valid_app_id(id) {
+            ui.label(RichText::new("An application ID is 17 to 20 digits.").color(BAD));
+        }
+        note(
+            ui,
+            "Friends see the application's name, so call it PlayStation 5.",
+        );
+        ui.hyperlink_to(
+            "Create an application and copy its ID",
+            "https://discord.com/developers/applications",
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let label = ui.label("Port");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add(egui::DragValue::new(&mut self.draft.ps5_port).range(1..=65535))
                     .labelled_by(label.id);
             });
-            ui.add_space(4.0);
-            field(
-                ui,
-                "Discord application ID",
-                &mut self.draft.discord_app_id,
-                "17 to 20 digits",
-            );
-            let id = &self.draft.discord_app_id;
-            if !id.trim().is_empty() && !valid_app_id(id) {
-                ui.label(RichText::new("An application ID is 17 to 20 digits.").color(BAD));
-            }
-            ui.hyperlink_to(
-                "Create an application and copy its ID",
-                "https://discord.com/developers/applications",
-            );
-            ui.label(
-                RichText::new("Friends see the application's name, so call it PlayStation 5.")
-                    .color(MUTED)
-                    .small(),
-            );
         });
-        card(ui, |ui| {
-            let draft = &mut self.draft;
-            ui.checkbox(&mut draft.show_button, "Add a View game button");
-            ui.checkbox(&mut draft.show_idle, "Share the home screen too");
-            if self.tray.is_some() {
-                ui.checkbox(
-                    &mut draft.close_to_tray,
-                    "Keep running when the window closes",
-                );
+
+        ui.add_space(16.0);
+        ui.label(heading("On Discord", 17.0));
+        let draft = &mut self.draft;
+        switch(ui, &mut draft.show_button, "Add a View game button");
+        duration(
+            ui,
+            "Clear when the PS5 goes quiet for",
+            &mut draft.off_after,
+            &[30, 60, 120, 300, 600],
+        );
+        switch(ui, &mut draft.show_idle, "Show the home screen too");
+        if draft.show_idle {
+            duration(
+                ui,
+                "Hide the home screen after",
+                &mut draft.home_after,
+                &[300, 900, 1800, 3600, 0],
+            );
+            note(ui, "In rest mode, some consoles look like the home screen.");
+        }
+
+        if self.tray.is_none() && self.autostart.is_none() {
+            return;
+        }
+        ui.add_space(16.0);
+        ui.label(heading("This computer", 17.0));
+        if self.tray.is_some() {
+            switch(
+                ui,
+                &mut self.draft.close_to_tray,
+                "Keep running when the window closes",
+            );
+        }
+        if let Some(autostart) = &self.autostart
+            && switch(ui, &mut self.autostart_on, "Start when I sign in").changed()
+        {
+            let result = if self.autostart_on {
+                autostart.enable()
+            } else {
+                autostart.disable()
+            };
+            if let Err(e) = result {
+                self.autostart_on = !self.autostart_on;
+                self.message = Some(format!("Can't change autostart: {e}"));
             }
-            if let Some(autostart) = &self.autostart
-                && ui
-                    .checkbox(&mut self.autostart_on, "Start when I sign in")
-                    .changed()
-            {
-                let result = if self.autostart_on {
-                    autostart.enable()
-                } else {
-                    autostart.disable()
-                };
-                if let Err(e) = result {
-                    self.autostart_on = !self.autostart_on;
-                    self.message = Some(Err(format!("Can't change autostart: {e}")));
+        }
+    }
+
+    fn save_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.add(primary("Save settings")).clicked() {
+                self.draft.ps5_host = self.draft.ps5_host.trim().to_owned();
+                self.draft.discord_app_id = self.draft.discord_app_id.trim().to_owned();
+                self.apply(self.draft.clone());
+                if self.config.is_complete() && self.message.is_none() {
+                    self.tab = Tab::Now;
+                }
+            }
+            if ui.button("Discard changes").clicked() {
+                self.draft = self.config.clone();
+            }
+        });
+    }
+
+    fn tabs(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 22.0;
+            for (tab, label) in [
+                (Tab::Now, "Now playing"),
+                (Tab::Settings, "Settings"),
+                (Tab::Log, "Log"),
+            ] {
+                let selected = self.tab == tab;
+                let color = if selected { TEXT } else { MUTED };
+                let galley = ui.painter().layout_no_wrap(
+                    label.to_owned(),
+                    theme::semibold(15.0),
+                    Color32::PLACEHOLDER,
+                );
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(galley.size().x, 34.0), Sense::click());
+                response.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, label));
+                let lit = selected || response.hovered() || response.has_focus();
+                let color = if lit { TEXT } else { color };
+                let position = Align2::LEFT_CENTER.align_size_within_rect(galley.size(), rect);
+                ui.painter().galley(position.min, galley, color);
+                if selected {
+                    // Slides over from the tab that was open before.
+                    let slide = |name, x| {
+                        let id = egui::Id::unique(("tab", name));
+                        ui.ctx().animate_value_with_time(id, x, 0.16)
+                    };
+                    let (left, right) = (slide("left", rect.left()), slide("right", rect.right()));
+                    let y = rect.bottom() - 2.0;
+                    let line = egui::Rect::from_min_max(pos2(left, y), pos2(right, y + 3.0));
+                    ui.painter().rect_filled(line, 2, TEXT);
+                }
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    self.tab = tab;
+                    self.message = None;
                 }
             }
         });
-        let changed = self.draft != self.config;
-        if ui.add_enabled(changed, primary("Save settings")).clicked() {
-            self.draft.ps5_host = self.draft.ps5_host.trim().to_owned();
-            self.draft.discord_app_id = self.draft.discord_app_id.trim().to_owned();
-            self.apply(self.draft.clone());
-            if self.config.is_complete() && matches!(self.message, Some(Ok(_))) {
-                self.message = None;
-                self.tab = Tab::Now;
-            }
-        }
     }
 }
 
@@ -425,64 +523,61 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(ViewportCommand::Visible(false));
         }
         let state = self.engine.snapshot();
-        let frame = egui::Frame::new().fill(BACKGROUND).inner_margin(16);
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (tab, label) in [
-                    (Tab::Now, "Now playing"),
-                    (Tab::Settings, "Settings"),
-                    (Tab::Log, "Log"),
-                ] {
-                    ui.selectable_value(&mut self.tab, tab, label);
-                }
-            });
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .stick_to_bottom(self.tab == Tab::Log)
-                .id_salt(self.tab as u8)
+        self.cover.update(state.game.as_ref().map(Game::image));
+        let dimmed =
+            ui.ctx()
+                .animate_bool_with_time(egui::Id::unique("dimmed"), self.tab != Tab::Now, 0.2);
+        self.cover.paint_backdrop(ui, 1.0 - 0.7 * dimmed);
+
+        let margin = |top, bottom| {
+            egui::Frame::new().inner_margin(Margin {
+                left: MARGIN,
+                right: MARGIN,
+                top,
+                bottom,
+            })
+        };
+        egui::Panel::top("tabs")
+            .frame(margin(12, 8))
+            .show_separator_line(false)
+            .show(ui, |ui| self.tabs(ui));
+        let changed = self.tab == Tab::Settings && self.draft != self.config;
+        // The form needs the room more than the connection does.
+        let connection = self.tab == Tab::Now && !self.is_editing(&state);
+        if connection || changed || self.message.is_some() {
+            egui::Panel::bottom("bottom")
+                .frame(margin(12, 16))
+                .show_separator_line(false)
                 .show(ui, |ui| {
-                    match self.tab {
-                        Tab::Now => self.now(ui, &state),
-                        Tab::Settings => self.settings(ui),
-                        Tab::Log => log(ui, &state),
+                    if let Some(error) = &self.message {
+                        ui.add(egui::Label::new(RichText::new(error).color(BAD)).wrap());
                     }
-                    match &self.message {
-                        Some(Ok(text)) => ui.label(RichText::new(text).color(GOOD)),
-                        Some(Err(text)) => ui.label(RichText::new(text).color(BAD)),
-                        None => return,
-                    };
+                    match self.tab {
+                        Tab::Now if connection => self.connection(ui, &state),
+                        Tab::Settings if changed => self.save_bar(ui),
+                        _ => {}
+                    }
                 });
-        });
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .stick_to_bottom(self.tab == Tab::Log)
+                    .id_salt(self.tab as u8)
+                    .show(ui, |ui| {
+                        // Inside the scroll area, so its bar stays at the edge.
+                        margin(12, 8).show(ui, |ui| match self.tab {
+                            Tab::Now => self.now(ui, &state),
+                            Tab::Settings => self.settings(ui),
+                            Tab::Log => log(ui, &state),
+                        });
+                    });
+            });
         // The elapsed time and the log's ages are the only things that move.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
-}
-
-fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(SURFACE)
-        .corner_radius(10)
-        .inner_margin(Margin::same(14))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            content(ui);
-        });
-}
-
-fn primary(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(ACCENT)
-}
-
-fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
-    let label = ui.label(label);
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .hint_text(hint)
-            .margin(Margin::symmetric(8, 6))
-            .desired_width(f32::INFINITY),
-    )
-    .labelled_by(label.id);
 }
 
 /// `None` leaves the kind to the title ID.
@@ -505,60 +600,93 @@ fn kind_picker(ui: &mut egui::Ui, id: &str, kind: &mut Option<String>) {
     });
 }
 
-fn status(ui: &mut egui::Ui, name: &str, color: Color32, text: &str, hint: Option<&str>) {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
-        ui.painter().circle_filled(rect.center(), 5.0, color);
-        ui.allocate_ui_with_layout(
-            vec2(64.0, 20.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_width(64.0);
-                ui.label(RichText::new(name).strong());
-            },
-        );
-        ui.add(egui::Label::new(text).wrap());
+/// Draws both ends and the line between them, which is only solid while
+/// something is being shown.
+fn link(
+    ui: &mut egui::Ui,
+    (from, (from_color, from_text)): (&str, (Color32, &str)),
+    (to, (to_color, to_text)): (&str, (Color32, &str)),
+    flowing: bool,
+) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+    response.widget_info(|| {
+        let text = format!("{from}: {from_text}. {to}: {to_text}.");
+        WidgetInfo::labeled(Role::Label, true, text)
     });
-    if let Some(hint) = hint {
-        ui.label(RichText::new(hint).color(MUTED).small());
+    let painter = ui.painter();
+    let (y, low) = (rect.top() + 11.0, rect.bottom());
+    let (left, right) = (rect.left() + 5.0, rect.right() - 5.0);
+    let (name, small) = (
+        theme::semibold(15.0),
+        egui::TextStyle::Small.resolve(ui.style()),
+    );
+    painter.circle_filled(pos2(left, y), 5.0, from_color);
+    painter.circle_filled(pos2(right, y), 5.0, to_color);
+    let a = painter.text(
+        pos2(left + 13.0, y),
+        Align2::LEFT_CENTER,
+        from,
+        name.clone(),
+        TEXT,
+    );
+    let b = painter.text(pos2(right - 13.0, y), Align2::RIGHT_CENTER, to, name, TEXT);
+    let line = [pos2(a.right() + 12.0, y), pos2(b.left() - 12.0, y)];
+    if flowing {
+        painter.line_segment(line, Stroke::new(2.0, GOOD));
+    } else {
+        let stroke = Stroke::new(2.0, Color32::from_white_alpha(60));
+        painter.extend(Shape::dashed_line(&line, stroke, 3.0, 6.0));
     }
+    painter.text(
+        pos2(rect.left(), low),
+        Align2::LEFT_BOTTOM,
+        from_text,
+        small.clone(),
+        MUTED,
+    );
+    painter.text(
+        pos2(rect.right(), low),
+        Align2::RIGHT_BOTTOM,
+        to_text,
+        small,
+        MUTED,
+    );
 }
 
-fn ps5_status(status: &Ps5Status) -> (Color32, String, Option<&'static str>) {
+fn ps5_status(status: &Ps5Status) -> (Color32, &'static str) {
     match status {
-        Ps5Status::NotConfigured => (MUTED, "No address set".into(), None),
-        Ps5Status::Connecting => (BUSY, "Connecting…".into(), None),
-        Ps5Status::Waiting => (
-            BUSY,
-            "Connected, waiting for data…".into(),
-            Some(
-                "This can take 20 seconds. If it stays, close other clients: etaHEN serves one at a time.",
-            ),
-        ),
-        Ps5Status::Online => (GOOD, "Connected".into(), None),
-        Ps5Status::Offline(error) => (BAD, error.clone(), Some("Trying again every few seconds.")),
+        Ps5Status::NotConfigured => (MUTED, "No address"),
+        Ps5Status::Connecting => (BUSY, "Connecting…"),
+        Ps5Status::Waiting => (BUSY, "Waiting for data…"),
+        Ps5Status::Online => (GOOD, "Connected"),
+        Ps5Status::Offline(_) => (BUSY, "Trying again…"),
+        Ps5Status::NoServer => (BAD, "RPC server off"),
+        Ps5Status::Off => (MUTED, "Off"),
+        Ps5Status::Silent => (MUTED, "No data"),
     }
 }
 
 fn discord_status(status: &DiscordStatus) -> (Color32, String, Option<&'static str>) {
     match status {
-        DiscordStatus::NotConfigured => (MUTED, "No application ID set".into(), None),
-        DiscordStatus::Paused => (MUTED, "Sharing is paused".into(), None),
+        DiscordStatus::NotConfigured => (MUTED, "No application ID".into(), None),
+        DiscordStatus::Paused => (MUTED, "Sharing is off".into(), None),
         DiscordStatus::Connecting => (BUSY, "Connecting…".into(), None),
-        DiscordStatus::Connected(user) => (GOOD, format!("Connected as {user}"), None),
-        DiscordStatus::Failed(PresenceError::Unavailable(error)) => (
+        DiscordStatus::Connected(user) => (GOOD, user.chars().take(24).collect(), None),
+        DiscordStatus::Failed(PresenceError::Unavailable(_)) => (
             BAD,
-            error.clone(),
-            Some("The desktop app has to run on this computer. Trying again every few seconds."),
+            "Not available".into(),
+            Some("Open the Discord desktop app on this computer. It connects by itself."),
         ),
         DiscordStatus::Failed(PresenceError::BadAppId(_)) => (
             BAD,
             "Unknown application ID".into(),
             Some("Copy the application ID from the Discord developer portal into Settings."),
         ),
-        DiscordStatus::Failed(PresenceError::Rejected(error)) => {
-            (BAD, format!("Refused: {error}"), None)
-        }
+        DiscordStatus::Failed(PresenceError::Rejected(_)) => (
+            BAD,
+            "Refused this game".into(),
+            Some("Discord's reason is in the log. Changing the cover may help."),
+        ),
     }
 }
 
@@ -593,9 +721,9 @@ fn elapsed(since: u64) -> String {
     let seconds = now.saturating_sub(since);
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02} elapsed")
+        format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
-        format!("{minutes:02}:{seconds:02} elapsed")
+        format!("{minutes:02}:{seconds:02}")
     }
 }
 

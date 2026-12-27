@@ -1,6 +1,6 @@
 [package]
 name = "ps5-presence"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Shows the game running on a jailbroken PS5 (etaHEN or nexHEN) as Discord Rich Presence"

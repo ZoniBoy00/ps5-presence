@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0 – unreleased
+
+### Added
+
+- A state of its own for a console that is off, in rest mode or without its RPC
+  server. Discord shows nothing then, and sharing continues by itself.
+- Settings for how soon the presence is cleared after the PS5 goes quiet
+  (1 minute by default) and how long the home screen is shown (15 minutes).
+
+### Changed
+
+- New look: the cover colours the whole window, and one line shows whether
+  anything is reaching Discord.
+- Sharing is turned on and off with a switch.
+
+### Fixed
+
+- A console that keeps reporting the home screen in rest mode no longer stays on
+  Discord for good.
+- A game no longer stays on Discord when the console can't name the title for
+  five minutes.
+
 ## 0.1.0 - 2026-12-26
 
 First release.

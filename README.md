@@ -15,7 +15,8 @@ Works with etaHEN and nexHEN.
 - Recognises homebrew stores and apps, such as BlackBox, Orbit Store and Itemzflow
 - Lets you set your own name, cover and type for any title
 - Runs in the tray and can start when you sign in
-- Reconnects by itself when the console or Discord restarts
+- Clears your profile when the console is turned off, and continues by itself when
+  it is back
 - Includes a console program for servers and scripts
 
 ## Setup
@@ -55,8 +56,10 @@ leaves PS5 Presence in the tray; quit it from the tray menu.
 
 | What you see | What to do |
 | --- | --- |
-| Its Discord RPC server is not running | Turn it on as described in step 1. |
-| Connected, waiting for data | Wait 20 seconds. If it stays, close other clients: etaHEN serves only one at a time. |
+| The RPC server is off | Turn it on as described in step 1. |
+| Waiting for the PS5, or The PS5 is quiet | Wait 20 seconds. If it stays, close other clients: etaHEN serves only one at a time. |
+| The PS5 is off, although it is on | Check its IP address in Settings. |
+| The home screen disappears from Discord | It is hidden after 15 minutes, because a console in rest mode can look the same. Change the time in Settings. |
 | Unknown application ID | Copy the application ID again from the developer portal. |
 | Discord is connected, but your profile shows nothing | Turn on **Share my activity** in Discord's Activity Privacy settings. |
 | A title ID instead of a name, or no cover | No database has it yet. Use **Change details**. |
