@@ -75,15 +75,22 @@ const SERIAL_STATION: &str = "https://api.serialstation.com/v1/title-ids";
 const HOMEBREW: &str = "https://prosperostore.net/api/v1";
 
 /// Homebrew missing from that list, mostly for the PS4.
-const KNOWN_HOMEBREW: [(&str, &str, &str); 6] = [
+const KNOWN_HOMEBREW: [(&str, &str, &str); 7] = [
     ("APOL00004", "Apollo Save Tool", "Homebrew"),
     ("FAKE00666", "JB Store", STORE_KIND),
     ("ITEM00001", "Itemzflow", "Homebrew"),
     ("LAPY20009", "PS4-Xplorer 2.0", "Homebrew"),
     ("NPXS39041", "Homebrew Store", STORE_KIND),
     ("PPSA01453", "BlackBox", STORE_KIND),
+    ("PPSA99058", "Overdrive", STORE_KIND),
 ];
 pub const STORE_KIND: &str = "Homebrew store";
+
+/// Covers for the homebrew above, tied to a commit so that they stay put.
+const HOMEBREW_COVERS: [(&str, &str); 1] = [(
+    "PPSA99058",
+    "https://raw.githubusercontent.com/MyLuxy/overdrive/130f45ce2405637bc7d6fbdef8ccad38dcdcbbd6/app/sce_sys/icon0.png",
+)];
 
 /// The PlayStation Store by title ID. A title is only found in its own region.
 const STORE: &str = "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer";
@@ -252,8 +259,10 @@ fn known_homebrew(id: &str) -> Option<GameInfo> {
     let (_, name, kind) = KNOWN_HOMEBREW
         .into_iter()
         .find(|(known, ..)| *known == id)?;
+    let cover = HOMEBREW_COVERS.into_iter().find(|(known, _)| *known == id);
     Some(GameInfo {
         name: name.into(),
+        image: cover.map(|(_, url)| url.into()),
         kind: Some(kind.into()),
         ..GameInfo::default()
     })
@@ -334,6 +343,14 @@ mod tests {
         assert_eq!(Platform::of("ABCD00001").label(), "Homebrew");
         assert_eq!(Platform::of("PPSA38500").label(), "PS5 game");
         assert_eq!(Platform::of("CUSA98765").label(), "PS4 game");
+    }
+
+    #[test]
+    fn overdrive_is_a_store_with_a_cover() {
+        let info = known_homebrew("PPSA99058").unwrap();
+        assert_eq!(info.name, "Overdrive");
+        assert_eq!(info.kind.as_deref(), Some(STORE_KIND));
+        assert!(info.image.is_some());
     }
 
     #[test]
