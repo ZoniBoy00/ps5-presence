@@ -1,9 +1,10 @@
-//! Client for the RPC server of etaHEN (`Discord_RPC.c`) and nexHEN (`rpcsrv`).
+//! Client for the RPC server of etaHEN (`Discord_RPC.c`) and nexHEN (`rpcsrv`), and
+//! for PS5 Presence Server, which also sends a line as soon as the title changes.
 //!
-//! Both send one line every 10 seconds: a title ID or `No game running.`, and
-//! etaHEN also `Failed to get title ID.`. etaHEN serves a single client at a time
-//! and only notices that a client has gone when a write to it fails, so a
-//! reconnect can legitimately stay silent for a while.
+//! All send one line every 10 seconds: a title ID or `No game running.`, and etaHEN
+//! and PS5 Presence Server also `Failed to get title ID.`. etaHEN serves a single
+//! client at a time and only notices that a client has gone when a write to it fails,
+//! so a reconnect can legitimately stay silent for a while.
 
 use std::{
     io::{ErrorKind, Read},

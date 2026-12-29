@@ -230,7 +230,9 @@ impl App {
             ),
             Ps5Status::NoServer => (
                 "The RPC server is off",
-                "The PS5 is on. Load etaHEN or nexHEN and turn on its Discord RPC server.".into(),
+                "The PS5 is on. Start PS5 Presence Server on it, or turn on the Discord RPC server in \
+                 etaHEN or nexHEN."
+                    .into(),
             ),
             Ps5Status::Offline(loss) => ("Looking for the PS5", format!("{loss}. Trying again.")),
             Ps5Status::Waiting => (
@@ -353,7 +355,12 @@ impl App {
         field(ui, "PS5 address", &mut self.draft.ps5_host, "192.168.1.50");
         note(
             ui,
-            "Turn on the Discord RPC server in etaHEN or nexHEN first.",
+            "First start PS5 Presence Server on the console, or turn on the Discord RPC server in \
+             etaHEN or nexHEN.",
+        );
+        ui.hyperlink_to(
+            "Get PS5 Presence Server",
+            "https://github.com/ZoniBoy00/ps5-presence-server",
         );
         ui.add_space(8.0);
         field(

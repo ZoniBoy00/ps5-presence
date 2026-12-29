@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The app also tells how to use
+  [PS5 Presence Server](https://github.com/ZoniBoy00/ps5-presence-server), which
+  needs neither etaHEN nor nexHEN.
+
 ## 0.2.1 – 2026-12-27
 
 ### Added

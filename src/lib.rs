@@ -1,5 +1,5 @@
-//! Reads the running title from the RPC server of etaHEN or nexHEN and mirrors it to
-//! Discord. The library holds everything except the user interfaces.
+//! Reads the running title from PS5 Presence Server, etaHEN or nexHEN and mirrors it
+//! to Discord. The library holds everything except the user interfaces.
 
 pub mod activity;
 pub mod config;
