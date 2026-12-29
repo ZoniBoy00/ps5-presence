@@ -17,6 +17,8 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
+    # The macOS machines sometimes hang. Without this it would take six hours to end.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - if: runner.os == 'Linux'

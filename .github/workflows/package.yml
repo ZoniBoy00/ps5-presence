@@ -60,6 +60,8 @@ jobs:
     # An Intel machine, as the ones with Apple silicon can be out of capacity.
     # The package is for both all the same.
     runs-on: macos-26-intel
+    # Sometimes hangs, which would otherwise take six hours to end.
+    timeout-minutes: 40
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
