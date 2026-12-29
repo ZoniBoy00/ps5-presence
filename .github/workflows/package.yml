@@ -57,7 +57,9 @@ jobs:
             out/*.png
 
   macos:
-    runs-on: macos-latest
+    # An Intel machine: the ones with Apple silicon were not available for hours.
+    # The package is for both all the same.
+    runs-on: macos-26-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
