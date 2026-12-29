@@ -1,14 +1,20 @@
 //! Runs without a window, for servers and scripts.
 
-use std::{path::PathBuf, process::ExitCode, sync::mpsc};
+use std::{path::PathBuf, process::ExitCode, sync::mpsc, time::SystemTime};
 
 use clap::Parser;
 use ps5_presence::{
+    clock,
     config::{self, Config, InstanceLock, valid_app_id},
     discord::Ipc,
     engine::{Engine, Notice, Timing},
+    log::{self, Level, LogFile},
     lookup::OnlineLookup,
+    update::{self, GitHub, Updater},
 };
+
+/// The exit code of `--check-update` when there is one.
+const UPDATE_AVAILABLE: u8 = 10;
 
 /// Show the game running on your PS5 as Discord Rich Presence.
 ///
@@ -32,16 +38,43 @@ struct Args {
     /// Store the resulting settings and exit
     #[arg(long)]
     save: bool,
+    /// Look for a newer version and exit: 0 is up to date, 10 is an update,
+    /// 1 is a failed check
+    #[arg(long)]
+    check_update: bool,
+    /// Print details too, such as lookups. The log file always has them
+    #[arg(long, short)]
+    verbose: bool,
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    let args = Args::parse();
+    // Needs no settings and may run next to the desktop app.
+    if args.check_update {
+        return check_update();
+    }
+    match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn check_update() -> ExitCode {
+    let path = config::update_path();
+    let status = update::check_once(update::current(), path.as_deref(), &mut GitHub::default());
+    if let Some(error) = &status.error {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
+    println!("{}", status.text(SystemTime::now()));
+    if let Some(version) = status.available() {
+        println!("{}", update::download_url(version));
+        return ExitCode::from(UPDATE_AVAILABLE);
+    }
+    ExitCode::SUCCESS
 }
 
 fn run(args: Args) -> Result<(), String> {
@@ -71,10 +104,13 @@ fn run(args: Args) -> Result<(), String> {
     let _lock = InstanceLock::acquire(&path)
         .map_err(|e| format!("can't create the lock file: {e}"))?
         .ok_or("already running")?;
-    println!("Following {}:{}", config.ps5_host, config.ps5_port);
+    let check_updates = config.check_updates;
+    let log_path = log::path(&path);
+    println!("The log is also written to {}", log_path.display());
+    let file = LogFile::new(log_path);
     // Nothing is ever sent: the engine drops the sender only if it dies.
     let (alive, ended) = mpsc::channel::<()>();
-    let _engine = Engine::start(
+    let engine = Engine::start(
         config,
         Timing::default(),
         OnlineLookup::new(config::cache_path()),
@@ -82,7 +118,23 @@ fn run(args: Args) -> Result<(), String> {
         move |notice| {
             let _ = &alive;
             if let Notice::Log(line) = notice {
-                println!("{}", line.text);
+                let _ = file.write(line);
+                if args.verbose || line.level != Level::Detail {
+                    println!("{} {}", clock::time(line.at), line.text);
+                }
+            }
+        },
+    );
+    let logger = engine.logger();
+    let _updater = Updater::start(
+        update::current(),
+        check_updates,
+        update::Timing::default(),
+        config::update_path(),
+        GitHub::default(),
+        move |notice| {
+            if let update::Notice::Log(level, text) = notice {
+                logger.log(level, text);
             }
         },
     );

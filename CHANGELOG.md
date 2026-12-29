@@ -7,6 +7,18 @@
 - The app also tells how to use
   [PS5 Presence Server](https://github.com/ZoniBoy00/ps5-presence-server), which
   needs neither etaHEN nor nexHEN.
+- Tells when a newer version has been released and links to it. It asks GitHub once
+  a day, which can be turned off in Settings, and installs nothing by itself.
+- `ps5-presence-cli --check-update` does the same check once.
+- The log is also written to a file next to the settings. The Log tab can copy it
+  and show the file.
+- The log tells more: how long a game was running, changed settings, what Discord
+  shows, and when the PS5 goes off or quiet. **Show details** adds the lookups.
+
+### Changed
+
+- The log shows the time of day, and problems in colour.
+- `ps5-presence-cli` prints the time on every line. `--verbose` adds the details.
 
 ## 0.2.1 – 2026-12-27
 

@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 
 use eframe::egui;
 use ps5_presence::activity::Game;
+use semver::Version;
 
 use crate::Request;
 
@@ -15,4 +16,6 @@ impl Tray {
     }
 
     pub fn describe(&mut self, _: Option<&Game>) {}
+
+    pub fn offer(&mut self, _: Option<&Version>) {}
 }

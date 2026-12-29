@@ -20,6 +20,8 @@ pub struct Config {
     pub show_button: bool,
     pub show_idle: bool,
     pub close_to_tray: bool,
+    /// Off asks GitHub only when the user does.
+    pub check_updates: bool,
     /// Seconds without a word from the console until the presence is cleared.
     pub off_after: u64,
     /// Seconds on the home screen until it is no longer shared; 0 is never.
@@ -39,6 +41,7 @@ impl Default for Config {
             show_button: true,
             show_idle: true,
             close_to_tray: true,
+            check_updates: true,
             off_after: 60,
             home_after: 15 * 60,
             games: BTreeMap::new(),
@@ -88,6 +91,10 @@ pub fn default_path() -> PathBuf {
 
 pub fn cache_path() -> Option<PathBuf> {
     dirs().map(|d| d.cache_dir().join("games.json"))
+}
+
+pub fn update_path() -> Option<PathBuf> {
+    dirs().map(|d| d.cache_dir().join("update-check.json"))
 }
 
 /// Replaces `path` in one step, so a crash never leaves half a file.
@@ -142,6 +149,7 @@ mod tests {
         let partial: Config = toml::from_str("ps5_host = \"ps5.lan\"").unwrap();
         assert_eq!(partial.ps5_port, 8000);
         assert!(partial.share);
+        assert!(partial.check_updates);
         assert_eq!((partial.off_after, partial.home_after), (60, 900));
     }
 

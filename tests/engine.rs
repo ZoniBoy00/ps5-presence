@@ -12,6 +12,7 @@ use ps5_presence::{
     config::Config,
     discord::{self, Presence, PresenceError},
     engine::{DiscordStatus, Engine, Ps5Status, Timing},
+    log::Level,
     lookup::{GameInfo, Lookup, LookupError},
     ps5,
 };
@@ -350,7 +351,13 @@ fn settings_apply_while_running() {
         rig.discord.details().as_deref() == Some("My app")
     });
 
-    let lines = rig.engine.snapshot().log.len();
+    let lookups = || {
+        let log = &rig.engine.snapshot().log;
+        let is_lookup = |text: &str| text.starts_with("Looking up") || text.contains("No name");
+        log.iter().filter(|line| is_lookup(&line.text)).count()
+    };
+    let before = lookups();
+    assert!(before > 0);
     config.share = false;
     rig.engine.configure(config.clone());
     eventually("paused", || {
@@ -358,7 +365,7 @@ fn settings_apply_while_running() {
     });
 
     thread::sleep(MS(100));
-    assert_eq!(rig.engine.snapshot().log.len(), lines, "looked up again");
+    assert_eq!(lookups(), before, "looked up again");
 
     config.share = true;
     config.discord_app_id = "999999999999999999".into();
@@ -375,4 +382,45 @@ fn settings_apply_while_running() {
     eventually("back", || {
         rig.discord.details().as_deref() == Some("My app")
     });
+}
+
+#[test]
+fn the_log_tells_what_happened_once() {
+    let rig = rig();
+    let mut ps5 = rig.accept();
+    send(&mut ps5, "HOME00001\n");
+    eventually("game", || rig.discord.details().is_some());
+    // Longer than Discord's refresh, which must not add lines.
+    for line in ["Failed to get title ID.\n"; 3] {
+        send(&mut ps5, line);
+        thread::sleep(MS(100));
+    }
+    send(&mut ps5, "No game running.\n");
+    let count = |text: &str| {
+        let log = &rig.engine.snapshot().log;
+        log.iter().filter(|line| line.text == text).count()
+    };
+    eventually("home screen", || count("Discord shows Home screen") == 1);
+    for text in [
+        "Connected to the PS5",
+        "Connected to Discord as tester",
+        "Now running HOME00001",
+        "Discord shows HOME00001",
+        "The PS5 can't name the title right now",
+        "HOME00001 ended after 0 s",
+        "On the home screen",
+    ] {
+        assert_eq!(count(text), 1, "{text}");
+    }
+
+    let mut config = rig.config.clone();
+    config.share = false;
+    config.show_button = false;
+    rig.engine.configure(config);
+    eventually("settings", || {
+        count("Sharing on Discord turned off") == 1
+            && count("Settings changed: View game button") == 1
+    });
+    rig.engine.logger().log(Level::Info, "From elsewhere");
+    eventually("other sources", || count("From elsewhere") == 1);
 }

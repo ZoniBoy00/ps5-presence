@@ -110,13 +110,28 @@ The first line stores the settings, the second one runs with them. The desktop a
 uses the same settings. `PS5_HOST`, `PS5_PORT` and `DISCORD_APP_ID` also work as
 environment variables, and `--help` lists the rest.
 
-## Settings file
+`ps5-presence-cli --check-update` looks for a newer version and exits with 0 when
+there is none, 10 when there is one and 1 when the check failed.
+
+## Updates
+
+Once a day the app asks GitHub for the number of the latest release. When there is a
+newer one, it shows a link; it never downloads or installs anything by itself. GitHub
+sees your IP address and the app's version, but nothing about the console, games or
+Discord. Turn off **Look for updates** in Settings to check only when you press
+**Check now**.
+
+## Settings file and log
 
 | System | Location |
 | --- | --- |
 | Windows | `%APPDATA%\ps5-presence\config\config.toml` |
 | Linux | `~/.config/ps5-presence/config.toml` |
 | macOS | `~/Library/Application Support/ps5-presence/config.toml` |
+
+The log is in the same folder as `config.log`, and older lines are in
+`config.old.log`. Each takes up to about 1 MB. The log contains your Discord name, the
+console's address and what was played, so look through it before you share it.
 
 ## Building
 

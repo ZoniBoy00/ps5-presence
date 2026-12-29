@@ -132,7 +132,12 @@ pub struct Desired {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    Connected(String),
+    /// Discord took the activity.
+    Connected {
+        user: String,
+        /// The title on show, if any.
+        shown: Option<String>,
+    },
     Failed(PresenceError),
 }
 
@@ -219,7 +224,14 @@ pub fn run(
             emit(Event::Failed(error));
         } else if let Some((_, user)) = &connected {
             // Every time, so that an earlier failure never outlives its cause.
-            emit(Event::Connected(user.clone()));
+            let title = desired
+                .activity
+                .as_ref()
+                .and_then(|a| a["details"].as_str());
+            emit(Event::Connected {
+                user: user.clone(),
+                shown: title.map(str::to_owned),
+            });
         }
     }
     presence.disconnect();

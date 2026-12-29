@@ -15,13 +15,15 @@ use std::{
 
 use crate::{
     activity::{self, Game},
+    clock,
     config::{Config, valid_app_id},
     discord::{self, Desired, Presence, PresenceError},
+    log::{Level, LogLine},
     lookup::{GameInfo, Lookup, LookupError},
     ps5::{self, Loss, Message},
 };
 
-const LOG_LINES: usize = 200;
+const LOG_LINES: usize = 500;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Ps5Status {
@@ -49,12 +51,6 @@ pub enum DiscordStatus {
     Connecting,
     Connected(String),
     Failed(PresenceError),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LogLine {
-    pub at: SystemTime,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -94,12 +90,23 @@ enum Input {
     Ps5(ps5::Event),
     Discord(discord::Event),
     Found(String, Result<GameInfo, LookupError>),
+    Log(Level, String),
     Quit,
 }
 
 pub struct Engine {
     input: Sender<Input>,
     shared: Arc<Mutex<Arc<Snapshot>>>,
+}
+
+/// Adds lines to the engine's log from elsewhere.
+#[derive(Clone)]
+pub struct Logger(Sender<Input>);
+
+impl Logger {
+    pub fn log(&self, level: Level, text: impl Into<String>) {
+        let _ = self.0.send(Input::Log(level, text.into()));
+    }
 }
 
 /// What the engine tells the user interface.
@@ -153,6 +160,8 @@ impl Engine {
             retry_delay: timing.lookup_retry,
             target: None,
             sent: None,
+            shown: None,
+            unnamed: false,
             targets,
             desired,
             questions,
@@ -165,6 +174,10 @@ impl Engine {
 
     pub fn configure(&self, config: Config) {
         let _ = self.input.send(Input::Configure(Box::new(config)));
+    }
+
+    pub fn logger(&self) -> Logger {
+        Logger(self.input.clone())
     }
 
     pub fn snapshot(&self) -> Arc<Snapshot> {
@@ -196,6 +209,10 @@ struct Core {
     retry_delay: Duration,
     target: ps5::Target,
     sent: Option<Desired>,
+    /// The title Discord last confirmed.
+    shown: Option<String>,
+    /// The console's last message did not say what is running.
+    unnamed: bool,
     targets: Sender<ps5::Target>,
     desired: Sender<Desired>,
     questions: Sender<String>,
@@ -205,6 +222,20 @@ struct Core {
 
 impl Core {
     fn run(mut self, config: Config, inputs: Receiver<Input>) {
+        self.log(
+            Level::Info,
+            format!(
+                "Version {} started on {} ({})",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ),
+        );
+        // Not a change the user made just now.
+        self.config = Config {
+            ps5_host: String::new(),
+            ..config.clone()
+        };
         self.configure(config);
         self.publish();
         loop {
@@ -213,6 +244,7 @@ impl Core {
                 Ok(Input::Ps5(event)) => self.on_ps5(event),
                 Ok(Input::Discord(event)) => self.on_discord(event),
                 Ok(Input::Found(id, result)) => self.on_found(&id, result),
+                Ok(Input::Log(level, text)) => self.log(level, text),
                 Ok(Input::Quit) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => self.on_tick(),
             }
@@ -225,7 +257,12 @@ impl Core {
             .then(|| self.config.discord_app_id.trim().to_owned());
         let home = self.state.game.as_ref().is_some_and(|g| g.id.is_none());
         let limit = Duration::from_secs(self.config.home_after);
-        self.state.home_expired = home && !limit.is_zero() && self.changed.elapsed() >= limit;
+        let expired = home && !limit.is_zero() && self.changed.elapsed() >= limit;
+        if expired && !self.state.home_expired && self.config.show_idle {
+            let text = "Nothing started for {}, so the home screen is no longer shown";
+            self.log(Level::Info, text.replace("{}", &clock::span(limit)));
+        }
+        self.state.home_expired = expired;
         let shown = self.state.game.as_ref();
         let desired = Desired {
             app_id,
@@ -234,6 +271,7 @@ impl Core {
         // The worker may be busy connecting, so don't wait for it to confirm.
         let known_app = self.sent.as_ref().and_then(|sent| sent.app_id.as_ref());
         if desired.app_id.is_none() {
+            self.shown = None;
             self.state.discord = if self.config.share {
                 DiscordStatus::NotConfigured
             } else {
@@ -255,9 +293,10 @@ impl Core {
         (self.notify)(Notice::Changed);
     }
 
-    fn log(&mut self, text: impl Into<String>) {
+    fn log(&mut self, level: Level, text: impl Into<String>) {
         let line = LogLine {
             at: SystemTime::now(),
+            level,
             text: text.into(),
         };
         (self.notify)(Notice::Log(&line));
@@ -270,8 +309,21 @@ impl Core {
     fn configure(&mut self, config: Config) {
         let target = ps5::target(&config.ps5_host, config.ps5_port);
         let renamed = config.games != self.config.games;
-        self.config = config;
+        let old = std::mem::replace(&mut self.config, config);
+        if old.share != self.config.share {
+            let state = if self.config.share { "on" } else { "off" };
+            self.log(Level::Info, format!("Sharing on Discord turned {state}"));
+        }
+        let changes = changes(&old, &self.config);
+        if !changes.is_empty() {
+            let text = format!("Settings changed: {}", changes.join(", "));
+            self.log(Level::Info, text);
+        }
         if target != self.target {
+            if let Some((host, port)) = &target {
+                let text = format!("Looking for the PS5 at {host}, port {port}");
+                self.log(Level::Info, text);
+            }
             self.state.game = None;
             self.last_message = Instant::now();
             self.state.ps5 = if target.is_some() {
@@ -302,7 +354,7 @@ impl Core {
             ps5::Event::Connected if self.state.ps5 == Ps5Status::Silent => {}
             ps5::Event::Connected => {
                 self.state.ps5 = Ps5Status::Waiting;
-                self.log("Connected to the PS5");
+                self.log(Level::Info, "Connected to the PS5");
             }
             ps5::Event::Disconnected(loss) => {
                 let status = match loss {
@@ -312,23 +364,45 @@ impl Core {
                     _ => Ps5Status::Offline(loss.clone()),
                 };
                 if self.state.ps5 != status {
-                    self.log(loss.to_string());
-                    self.state.ps5 = status;
+                    // `lose` has its own words for these.
+                    if !matches!(status, Ps5Status::Off | Ps5Status::Silent) {
+                        self.log(Level::Warning, loss.to_string());
+                    }
+                    self.lose(status);
                 }
             }
             ps5::Event::Message(message) => {
                 if self.state.ps5 == Ps5Status::Silent {
-                    self.log("The PS5 is back");
+                    self.log(Level::Info, "The PS5 is back");
                 }
                 self.state.ps5 = Ps5Status::Online;
                 self.last_message = Instant::now();
                 match message {
                     Message::Idle => self.play(None),
                     Message::Title(id) => self.play(Some(id)),
-                    Message::Unknown => {}
+                    Message::Unknown if self.unnamed => {}
+                    Message::Unknown => {
+                        self.unnamed = true;
+                        self.log(Level::Detail, "The PS5 can't name the title right now");
+                    }
                 }
             }
         }
+    }
+
+    fn lose(&mut self, status: Ps5Status) {
+        if self.state.ps5 == status {
+            return;
+        }
+        match status {
+            Ps5Status::Off => self.log(Level::Info, "The PS5 is off or out of reach"),
+            Ps5Status::Silent => self.log(
+                Level::Info,
+                "The PS5 has gone quiet. It may be in rest mode",
+            ),
+            _ => {}
+        }
+        self.state.ps5 = status;
     }
 
     fn is_away(&self) -> bool {
@@ -337,13 +411,20 @@ impl Core {
 
     fn play(&mut self, id: Option<String>) {
         self.last_named = Instant::now();
+        self.unnamed = false;
         if self.state.game.as_ref().is_some_and(|game| game.id == id) {
             return;
         }
-        self.log(match &id {
+        if let Some(game) = self.state.game.as_ref().filter(|game| game.id.is_some()) {
+            let time = clock::span(self.changed.elapsed());
+            let text = format!("{} ended after {time}", game.title());
+            self.log(Level::Info, text);
+        }
+        let text = match &id {
             Some(id) => format!("Now running {id}"),
-            None => "No game running".into(),
-        });
+            None => "On the home screen".into(),
+        };
+        self.log(Level::Info, text);
         self.changed = Instant::now();
         self.state.game = Some(Game {
             id,
@@ -361,11 +442,20 @@ impl Core {
         let Some(game) = &mut self.state.game else {
             return;
         };
-        let Some(id) = &game.id else { return };
-        game.info = self.config.games.get(id).cloned();
-        if game.info.is_none() {
-            let _ = self.questions.send(id.clone());
+        let Some(id) = game.id.clone() else { return };
+        game.info = self.config.games.get(&id).cloned();
+        match &game.info {
+            Some(info) => {
+                let text = format!("{id} is {}, as you named it", info.name);
+                self.log(Level::Info, text);
+            }
+            None => self.ask(id),
         }
+    }
+
+    fn ask(&mut self, id: String) {
+        self.log(Level::Detail, format!("Looking up {id}"));
+        let _ = self.questions.send(id);
     }
 
     fn on_found(&mut self, id: &str, result: Result<GameInfo, LookupError>) {
@@ -378,12 +468,20 @@ impl Core {
         match result {
             Ok(info) => {
                 let text = format!("{id} is {}", info.name);
+                let has_cover = info.image.is_some();
                 game.info = Some(info);
-                self.log(text);
+                self.log(Level::Info, text);
+                if !has_cover {
+                    self.log(Level::Detail, format!("No cover found for {id}"));
+                }
             }
-            Err(LookupError::NotFound) => self.log(format!("No name found for {id}")),
+            Err(LookupError::NotFound) => {
+                self.log(Level::Warning, format!("No name found for {id}"));
+            }
             Err(LookupError::Temporary(error)) => {
-                self.log(format!("Looking up {id} failed: {error}"));
+                let wait = clock::span(self.retry_delay);
+                let text = format!("Looking up {id} failed, trying again in {wait}: {error}");
+                self.log(Level::Warning, text);
                 self.retry = Some(Instant::now() + self.retry_delay);
                 self.retry_delay = (self.retry_delay * 2).min(self.timing.lookup_retry * 20);
             }
@@ -394,34 +492,49 @@ impl Core {
         if self.sent.as_ref().is_none_or(|sent| sent.app_id.is_none()) {
             return;
         }
-        let status = match event {
-            discord::Event::Connected(user) => DiscordStatus::Connected(user),
-            discord::Event::Failed(error) => DiscordStatus::Failed(error),
+        let (status, shown) = match event {
+            discord::Event::Connected { user, shown } => (DiscordStatus::Connected(user), shown),
+            discord::Event::Failed(error) => (DiscordStatus::Failed(error), None),
         };
-        if status == self.state.discord {
-            return;
+        if status != self.state.discord {
+            match &status {
+                DiscordStatus::Connected(user) => {
+                    self.log(Level::Info, format!("Connected to Discord as {user}"));
+                }
+                DiscordStatus::Failed(error @ PresenceError::Unavailable(_)) => {
+                    self.log(Level::Warning, error.to_string());
+                }
+                DiscordStatus::Failed(error) => self.log(Level::Error, error.to_string()),
+                _ => {}
+            }
         }
-        match &status {
-            DiscordStatus::Connected(user) => self.log(format!("Connected to Discord as {user}")),
-            DiscordStatus::Failed(error) => self.log(error.to_string()),
-            _ => {}
-        }
+        let connected = matches!(status, DiscordStatus::Connected(_));
         self.state.discord = status;
+        if shown != self.shown {
+            if connected {
+                let text = match &shown {
+                    Some(title) => format!("Discord shows {title}"),
+                    None => "Discord shows nothing".into(),
+                };
+                self.log(Level::Detail, text);
+            }
+            self.shown = shown;
+        }
     }
 
     fn on_tick(&mut self) {
         if self.retry.is_some_and(|at| at <= Instant::now()) {
             self.retry = None;
             if let Some(id) = self.state.game.as_ref().and_then(|game| game.id.clone()) {
-                let _ = self.questions.send(id);
+                self.ask(id);
             }
         }
         let away = self.is_away();
         if away {
             match &self.state.ps5 {
-                Ps5Status::Offline(Loss::Unreachable(_)) => self.state.ps5 = Ps5Status::Off,
+                Ps5Status::Offline(Loss::Unreachable(_)) => self.lose(Ps5Status::Off),
                 Ps5Status::Offline(Loss::Dropped(_)) | Ps5Status::Online => {
-                    self.state.ps5 = Ps5Status::Silent;
+                    self.lose(Ps5Status::Silent);
                 }
                 _ => {}
             }
@@ -431,10 +544,48 @@ impl Core {
         }
         if away {
             self.state.game = None;
-            self.log("The PS5 stopped answering, so nothing is shown on Discord");
+            self.log(
+                Level::Info,
+                "The PS5 stopped answering, so nothing is shown on Discord",
+            );
         } else if self.last_named.elapsed() >= self.timing.unnamed {
             self.state.game = None;
-            self.log("The PS5 can't tell what is running, so nothing is shown on Discord");
+            self.log(
+                Level::Warning,
+                "The PS5 can't tell what is running, so nothing is shown on Discord",
+            );
         }
     }
+}
+
+/// Everything but the address and sharing, which have lines of their own.
+fn changes(old: &Config, new: &Config) -> Vec<&'static str> {
+    [
+        (
+            old.discord_app_id != new.discord_app_id,
+            "Discord application ID",
+        ),
+        (old.show_button != new.show_button, "View game button"),
+        (old.show_idle != new.show_idle, "showing the home screen"),
+        (
+            old.off_after != new.off_after,
+            "time until a quiet PS5 is cleared",
+        ),
+        (
+            old.home_after != new.home_after,
+            "time until the home screen is hidden",
+        ),
+        (
+            old.close_to_tray != new.close_to_tray,
+            "running in the background",
+        ),
+        (
+            old.check_updates != new.check_updates,
+            "looking for updates",
+        ),
+        (old.games != new.games, "names and covers"),
+    ]
+    .into_iter()
+    .filter_map(|(changed, name)| changed.then_some(name))
+    .collect()
 }

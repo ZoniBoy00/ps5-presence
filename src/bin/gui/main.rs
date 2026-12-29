@@ -7,7 +7,7 @@ mod theme;
 mod tray;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -19,11 +19,15 @@ use eframe::egui::{
 };
 use ps5_presence::{
     activity::Game,
+    clock,
     config::{self, Config, InstanceLock, valid_app_id},
     discord::{Ipc, PresenceError},
-    engine::{DiscordStatus, Engine, Ps5Status, Snapshot, Timing},
+    engine::{DiscordStatus, Engine, Notice, Ps5Status, Snapshot, Timing},
+    log::{self, Level, LogFile},
     lookup::{GameInfo, OnlineLookup, Platform, STORE_KIND},
+    update::{self, GitHub, UpdateStatus, Updater},
 };
+use semver::Version;
 
 use cover::Cover;
 use theme::{BAD, BUSY, GOOD, MUTED, TEXT, duration, field, heading, note, primary, switch};
@@ -115,12 +119,17 @@ enum Tab {
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 enum Request {
     Show,
+    ShowUpdate,
     Quit,
 }
 
 struct App {
     path: PathBuf,
     engine: Engine,
+    updater: Updater,
+    /// The update the user does not want to hear about until the next start.
+    postponed: Option<Version>,
+    show_details: bool,
     config: Config,
     /// Edited in the settings tab until saved.
     draft: Config,
@@ -144,12 +153,32 @@ impl App {
             Err(error) => (Config::default(), Some(error)),
         };
         let repaint = ctx.clone();
+        let file = LogFile::new(log::path(&path));
         let engine = Engine::start(
             config.clone(),
             Timing::default(),
             OnlineLookup::new(config::cache_path()),
             Ipc::default(),
-            move |_| repaint.request_repaint(),
+            move |notice| {
+                if let Notice::Log(line) = notice {
+                    let _ = file.write(line);
+                }
+                repaint.request_repaint();
+            },
+        );
+        let (repaint, logger) = (ctx.clone(), engine.logger());
+        let updater = Updater::start(
+            update::current(),
+            config.check_updates,
+            update::Timing::default(),
+            config::update_path(),
+            GitHub::default(),
+            move |notice| {
+                if let update::Notice::Log(level, text) = notice {
+                    logger.log(level, text);
+                }
+                repaint.request_repaint();
+            },
         );
         let (sender, requests) = mpsc::channel();
         let tray = tray::Tray::new(ctx, sender);
@@ -158,6 +187,9 @@ impl App {
         Self {
             path,
             engine,
+            updater,
+            postponed: None,
+            show_details: false,
             draft: config.clone(),
             config,
             message,
@@ -178,6 +210,7 @@ impl App {
     fn apply(&mut self, config: Config) {
         self.message = config.save(&self.path).err();
         self.engine.configure(config.clone());
+        self.updater.set_automatic(config.check_updates);
         self.config = config;
     }
 
@@ -186,7 +219,38 @@ impl App {
         id.is_some() && id == self.rename.as_ref().map(|(id, _)| id)
     }
 
-    fn now(&mut self, ui: &mut egui::Ui, state: &Snapshot) {
+    /// Tells about a new version, above whatever is running.
+    fn offer(&mut self, ui: &mut egui::Ui, update: &UpdateStatus) {
+        let Some(version) = update.available() else {
+            return;
+        };
+        if self.postponed.as_ref() == Some(version) {
+            return;
+        }
+        egui::Frame::new()
+            .fill(Color32::from_white_alpha(18))
+            .corner_radius(10)
+            .inner_margin(12)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(heading(&format!("{version} is available"), 15.0));
+                ui.horizontal(|ui| {
+                    if ui.add(primary("Download")).clicked() {
+                        open(ui, update::download_url(version));
+                    }
+                    if ui.button("What's new").clicked() {
+                        open(ui, update::changes_url(version));
+                    }
+                    if ui.button("Later").clicked() {
+                        self.postponed = Some(version.clone());
+                    }
+                });
+            });
+        ui.add_space(8.0);
+    }
+
+    fn now(&mut self, ui: &mut egui::Ui, state: &Snapshot, update: &UpdateStatus) {
+        self.offer(ui, update);
         let size = if self.is_editing(state) {
             96.0
         } else {
@@ -315,7 +379,7 @@ impl App {
                     if let Some(url) = game.info.as_ref().and_then(|info| info.url.as_ref())
                         && ui.button("View game").clicked()
                     {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        open(ui, url);
                     }
                 });
             }
@@ -350,7 +414,7 @@ impl App {
         }
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui) {
+    fn settings(&mut self, ui: &mut egui::Ui, update: &UpdateStatus) {
         ui.label(heading("Connection", 17.0));
         field(ui, "PS5 address", &mut self.draft.ps5_host, "192.168.1.50");
         note(
@@ -411,6 +475,30 @@ impl App {
             note(ui, "In rest mode, some consoles look like the home screen.");
         }
 
+        self.this_computer(ui);
+
+        ui.add_space(16.0);
+        ui.label(heading("Version", 17.0));
+        ui.add(egui::Label::new(update.text(SystemTime::now())).wrap());
+        ui.horizontal(|ui| {
+            if let Some(version) = update.available()
+                && ui.add(primary("Download")).clicked()
+            {
+                open(ui, update::download_url(version));
+            }
+            let check = egui::Button::new("Check now");
+            if ui.add_enabled(!update.checking, check).clicked() {
+                self.updater.check();
+            }
+        });
+        switch(ui, &mut self.draft.check_updates, "Look for updates");
+        note(
+            ui,
+            "Asks GitHub once a day. Nothing is downloaded or installed by itself.",
+        );
+    }
+
+    fn this_computer(&mut self, ui: &mut egui::Ui) {
         if self.tray.is_none() && self.autostart.is_none() {
             return;
         }
@@ -436,6 +524,21 @@ impl App {
                 self.message = Some(format!("Can't change autostart: {e}"));
             }
         }
+    }
+
+    fn log_bar(&mut self, ui: &mut egui::Ui, state: &Snapshot) {
+        switch(ui, &mut self.show_details, "Show details");
+        ui.horizontal(|ui| {
+            if ui.button("Copy all").clicked() {
+                let lines = state.log.iter().map(|line| format!("{line}\n"));
+                ui.ctx().copy_text(lines.collect());
+            }
+            if ui.button("Show the file").clicked()
+                && let Err(e) = reveal(&log::path(&self.path))
+            {
+                self.message = Some(format!("Can't show the log file: {e}"));
+            }
+        });
     }
 
     fn save_bar(&mut self, ui: &mut egui::Ui) {
@@ -504,7 +607,11 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         for request in self.requests.try_iter() {
             match request {
-                Request::Show => {
+                Request::Show | Request::ShowUpdate => {
+                    if matches!(request, Request::ShowUpdate) {
+                        self.tab = Tab::Now;
+                        self.postponed = None;
+                    }
                     self.hide_on_start = false;
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -523,6 +630,7 @@ impl eframe::App for App {
         }
         if let Some(tray) = &mut self.tray {
             tray.describe(self.engine.snapshot().game.as_ref());
+            tray.offer(self.updater.status().available());
         }
     }
 
@@ -531,6 +639,7 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(ViewportCommand::Visible(false));
         }
         let state = self.engine.snapshot();
+        let update = self.updater.status();
         self.cover.update(state.game.as_ref().map(Game::image));
         let dimmed =
             ui.ctx()
@@ -552,7 +661,7 @@ impl eframe::App for App {
         let changed = self.tab == Tab::Settings && self.draft != self.config;
         // The form needs the room more than the connection does.
         let connection = self.tab == Tab::Now && !self.is_editing(&state);
-        if connection || changed || self.message.is_some() {
+        if connection || changed || self.tab == Tab::Log || self.message.is_some() {
             egui::Panel::bottom("bottom")
                 .frame(margin(12, 16))
                 .show_separator_line(false)
@@ -563,6 +672,7 @@ impl eframe::App for App {
                     match self.tab {
                         Tab::Now if connection => self.connection(ui, &state),
                         Tab::Settings if changed => self.save_bar(ui),
+                        Tab::Log => self.log_bar(ui, &state),
                         _ => {}
                     }
                 });
@@ -577,13 +687,13 @@ impl eframe::App for App {
                     .show(ui, |ui| {
                         // Inside the scroll area, so its bar stays at the edge.
                         margin(12, 8).show(ui, |ui| match self.tab {
-                            Tab::Now => self.now(ui, &state),
-                            Tab::Settings => self.settings(ui),
-                            Tab::Log => log(ui, &state),
+                            Tab::Now => self.now(ui, &state, &update),
+                            Tab::Settings => self.settings(ui, &update),
+                            Tab::Log => log(ui, &state, self.show_details),
                         });
                     });
             });
-        // The elapsed time and the log's ages are the only things that move.
+        // The elapsed time is the only thing that moves.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
 }
@@ -698,28 +808,65 @@ fn discord_status(status: &DiscordStatus) -> (Color32, String, Option<&'static s
     }
 }
 
-fn log(ui: &mut egui::Ui, state: &Snapshot) {
-    if state.log.is_empty() {
-        ui.label(RichText::new("Nothing has happened yet.").color(MUTED));
-    }
+fn log(ui: &mut egui::Ui, state: &Snapshot, details: bool) {
+    let now = SystemTime::now();
+    let mut date = None;
     for line in &state.log {
-        let age = line.at.elapsed().unwrap_or_default().as_secs();
+        if line.level == Level::Detail && !details {
+            continue;
+        }
+        // Only worth saying when it was not today.
+        let day = clock::date(line.at);
+        if date != Some(day) && (date.is_some() || day != clock::date(now)) {
+            let day = match clock::day(line.at, now).as_str() {
+                "today" => "Today".into(),
+                "yesterday" => "Yesterday".into(),
+                other => other.trim_start_matches("on ").to_owned(),
+            };
+            ui.label(heading(&day, 14.0));
+        }
+        date = Some(day);
+        let color = match line.level {
+            Level::Detail => MUTED,
+            Level::Info => TEXT,
+            Level::Warning => BUSY,
+            Level::Error => BAD,
+        };
         ui.horizontal_top(|ui| {
-            ui.allocate_ui(vec2(76.0, 18.0), |ui| {
-                ui.set_min_width(76.0);
-                ui.label(RichText::new(ago(age)).color(MUTED));
+            ui.allocate_ui(vec2(62.0, 18.0), |ui| {
+                ui.set_min_width(62.0);
+                ui.label(RichText::new(clock::time(line.at)).color(MUTED));
             });
-            ui.add(egui::Label::new(&line.text).wrap());
+            ui.add(egui::Label::new(RichText::new(&line.text).color(color)).wrap());
         });
     }
 }
 
-fn ago(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds} s ago"),
-        60..3600 => format!("{} min ago", seconds / 60),
-        _ => format!("{} h ago", seconds / 3600),
+fn open(ui: &egui::Ui, url: impl ToString) {
+    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+}
+
+/// Opens the folder, with the file selected where the system can do that.
+fn reveal(file: &Path) -> std::io::Result<()> {
+    let mut command;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command = std::process::Command::new("explorer");
+        // Explorer has quoting rules of its own.
+        command.raw_arg(format!("/select,\"{}\"", file.display()));
     }
+    #[cfg(target_os = "macos")]
+    {
+        command = std::process::Command::new("open");
+        command.arg("-R").arg(file);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        command = std::process::Command::new("xdg-open");
+        command.arg(file.parent().unwrap_or(file));
+    }
+    command.spawn().map(drop)
 }
 
 fn elapsed(since: u64) -> String {
