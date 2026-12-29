@@ -45,7 +45,7 @@ The console needs one of these RPC servers:
 | --- | --- | --- |
 | [nexHEN](https://github.com/ItsJokerZz/nexHEN) | PS5, PS4 | **Configuration > Services > Discord RPC Server** in the toolbox |
 | [etaHEN](https://github.com/etaHEN/etaHEN) 1.4b or newer | PS5 | `discord_rpc=1` under `[Settings]` in `/data/etaHEN/config.ini` |
-| [PS5 Presence Server](https://github.com/ZoniBoy00/ps5-presence-server) | PS5, tested on 14.40 | Build the payload and start it after the jailbreak. It needs neither HEN. |
+| [PS5 Presence Server](https://github.com/ZoniBoy00/ps5-presence-server) | PS5, tested on 14.40 | Download the payload and start it after the jailbreak. It needs neither HEN. |
 
 Use only one of them at a time, as they share port 8000.
 
