@@ -238,6 +238,13 @@ fn a_silent_console_clears_the_presence_and_can_come_back() {
     // Accepts connections and says nothing, like a console in rest mode.
     eventually("cleared", || rig.discord.details().is_none());
     eventually("silent", || rig.engine.snapshot().ps5 == Ps5Status::Silent);
+    let logged = |text: &str| {
+        let log = &rig.engine.snapshot().log;
+        log.iter().any(|line| line.text.starts_with(text))
+    };
+    // Comes from another thread, and the last of its lines.
+    eventually("confirmed", || logged("Discord shows nothing"));
+    assert!(logged("HOME00001 ended after 0 s"), "counts the silence");
     let lines = rig.engine.snapshot().log.len();
     thread::sleep(MS(1000));
     assert_eq!(rig.engine.snapshot().ps5, Ps5Status::Silent);
@@ -398,7 +405,9 @@ fn the_log_tells_what_happened_once() {
     send(&mut ps5, "No game running.\n");
     let count = |text: &str| {
         let log = &rig.engine.snapshot().log;
-        log.iter().filter(|line| line.text == text).count()
+        log.iter()
+            .filter(|line| line.text.starts_with(text))
+            .count()
     };
     eventually("home screen", || count("Discord shows Home screen") == 1);
     for text in [
@@ -407,7 +416,7 @@ fn the_log_tells_what_happened_once() {
         "Now running HOME00001",
         "Discord shows HOME00001",
         "The PS5 can't name the title right now",
-        "HOME00001 ended after 0 s",
+        "HOME00001 ended after",
         "On the home screen",
     ] {
         assert_eq!(count(text), 1, "{text}");

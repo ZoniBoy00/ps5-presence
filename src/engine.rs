@@ -415,11 +415,7 @@ impl Core {
         if self.state.game.as_ref().is_some_and(|game| game.id == id) {
             return;
         }
-        if let Some(game) = self.state.game.as_ref().filter(|game| game.id.is_some()) {
-            let time = clock::span(self.changed.elapsed());
-            let text = format!("{} ended after {time}", game.title());
-            self.log(Level::Info, text);
-        }
+        self.log_end(Instant::now());
         let text = match &id {
             Some(id) => format!("Now running {id}"),
             None => "On the home screen".into(),
@@ -434,6 +430,14 @@ impl Core {
             info: None,
         });
         self.identify();
+    }
+
+    fn log_end(&mut self, at: Instant) {
+        if let Some(game) = self.state.game.as_ref().filter(|game| game.id.is_some()) {
+            let time = clock::span(at.saturating_duration_since(self.changed));
+            let text = format!("{} ended after {time}", game.title());
+            self.log(Level::Info, text);
+        }
     }
 
     fn identify(&mut self) {
@@ -543,12 +547,15 @@ impl Core {
             return;
         }
         if away {
+            // The silence since then was not spent playing.
+            self.log_end(self.last_message);
             self.state.game = None;
             self.log(
                 Level::Info,
                 "The PS5 stopped answering, so nothing is shown on Discord",
             );
         } else if self.last_named.elapsed() >= self.timing.unnamed {
+            self.log_end(self.last_named);
             self.state.game = None;
             self.log(
                 Level::Warning,

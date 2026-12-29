@@ -152,11 +152,15 @@ pub struct UpdateStatus {
 
 impl UpdateStatus {
     fn new(current: Version, path: Option<&Path>) -> Self {
+        // An answer from before this version was installed is out of date.
+        let known = path
+            .and_then(Known::load)
+            .filter(|known| known.latest.cmp_precedence(&current) != Ordering::Less);
         Self {
             current,
             checking: false,
             error: None,
-            known: path.and_then(Known::load),
+            known,
         }
     }
 
@@ -657,12 +661,24 @@ mod tests {
         assert!(log.lock().unwrap()[0].starts_with("0.3.1 is available: https://github.com/"));
         drop(second);
 
+        // As after installing 0.3.0 by hand, with an answer from the version before.
+        fs::write(&path, serde_json::to_vec(&known("0.2.1", 60)).unwrap()).unwrap();
+        assert_eq!(
+            UpdateStatus::new(version("0.3.0"), Some(&path)).text(SystemTime::now()),
+            "You have 0.3.0."
+        );
+        let (third, _) = start(true, Some(path.clone()), &fake);
+        // Set only after the file has been written.
+        eventually(|| third.status().available().is_some());
+        assert_eq!(fake.asked(), 2);
+        drop(third);
+
         // A date in the future says nothing about when to ask.
         let mut future = known("0.3.0", 0).unwrap();
         future.checked_at += 1_000_000;
         fs::write(&path, serde_json::to_vec(&future).unwrap()).unwrap();
-        let (_third, _) = start(true, Some(path.clone()), &fake);
-        eventually(|| fake.asked() == 2);
+        let (_fourth, _) = start(true, Some(path.clone()), &fake);
+        eventually(|| fake.asked() == 3);
         eventually(|| Known::load(&path).is_some_and(|known| known.latest == version("0.3.1")));
         fs::remove_file(&path).unwrap();
     }
