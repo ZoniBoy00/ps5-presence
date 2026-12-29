@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>Shows what is running on your jailbroken PS5 or PS4 as Discord Rich Presence.</strong><br>
-  Works with etaHEN and nexHEN.
+  Works with etaHEN, nexHEN or its own server payload.
 </p>
 
 <p align="center">
@@ -39,12 +39,15 @@
 
 ### 1. Console
 
-Turn on the Discord RPC server:
+The console needs one of these RPC servers:
 
-| HEN | Consoles | Where |
+| Server | Consoles | How to turn it on |
 | --- | --- | --- |
 | [nexHEN](https://github.com/ItsJokerZz/nexHEN) | PS5, PS4 | **Configuration > Services > Discord RPC Server** in the toolbox |
 | [etaHEN](https://github.com/etaHEN/etaHEN) 1.4b or newer | PS5 | `discord_rpc=1` under `[Settings]` in `/data/etaHEN/config.ini` |
+| [PS5 Presence Server](https://github.com/ZoniBoy00/ps5-presence-server) | PS5, tested on 14.40 | Build the payload and start it after the jailbreak. It needs neither HEN. |
+
+Use only one of them at a time, as they share port 8000.
 
 Give the console a fixed IP address if you can, so you don't have to change it in
 the app later.
